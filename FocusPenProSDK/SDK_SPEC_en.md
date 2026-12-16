@@ -4,7 +4,7 @@
 
 **Target**: `:focuspen` library module (`FocusPenSdk.kt` / `PenGattLink.kt` / `GattTransport.kt`)
 **Verification environment**: Xiaomi `piano_global` (25091RP04G) / Android 16 (API 36) / HyperOS
-**Verification dates**: 2026-11-27〜28 (every value below is measured on hardware)
+**Verification dates**: 2026-11-27〜28, 11-30 (every value below is measured on hardware)
 
 ---
 
@@ -74,12 +74,12 @@ dependencies {
 **When using it as an AAR / from local Maven**
 
 ```bash
-./gradlew :focuspen:publishToMavenLocal   # io.github.milcloline:focuspen:1.0.0
+./gradlew :focuspen:publishToMavenLocal   # io.github.milcloline:focuspen:1.2.1
 ```
 
 ```groovy
 repositories { mavenLocal() }
-dependencies { implementation 'io.github.milcloline:focuspen:1.0.0' }
+dependencies { implementation 'io.github.milcloline:focuspen:1.2.1' }
 ```
 
 You can also place `focuspen/build/outputs/aar/focuspen-release.aar` in `libs/` and use
@@ -247,13 +247,13 @@ MTU is requested as 517. Connection uses `connectGatt(autoConnect=true, TRANSPOR
 
 - Use a session ID that does not collide with the system's (`9B6FEF43`); the default `ABCD1234` is recommended
 - Measured: all 20 commands ACKed successfully (`onInitComplete(ok, 20)`)
-- The 4 bytes of `33` may stay fixed; the session ID can be replaced (e.g. `AABBCCDD`)
+- The 4 bytes after `33` (`6B07FCDA`) may stay fixed; the session ID can be replaced (e.g. `AABBCCDD`)
 
 ### 4-4. Event codes (fe12 notifications)
 
 | First byte | Format | Meaning | Listener |
 |---|---|---|---|
-| `53 01 01` / `53 01 00` | 2B | Squeeze down/up | `onSqueeze(down)` (only when `squeezeSource` is `BLE`/`BOTH`) |
+| `53 01` / `53 00` | 2B | Squeeze down/up | `onSqueeze(down)` (only when `squeezeSource` is `BLE`/`BOTH`) |
 | `E2 00` | 2B | Hover proximity (approaching the screen) | `onHoverProximity()` |
 | `DE 00` | 2B | Gesture detection started | `onGestureEvent(0xDE, …)` |
 | `D0 00` | 2B | Gesture performed (swipe committed) | `onGestureEvent(0xD0, …)` |
@@ -270,13 +270,13 @@ Note: a swipe is `DE-00` → about 100 ms later → `D0-00`. A double tap is `DE
 | Haptics (click) | `5E 02 03 80` | `vibrate(HAPTIC_CLICK)` — strong short click (confirmed by feel on device) |
 | Haptics (MEDIUM_1) | `5E 02 04 80` | `vibrate(HAPTIC_MEDIUM_1)` — a "ton" downward buzz, weak and longer (confirmed by feel on device) |
 | Haptics (MEDIUM_2) | `5E 02 05 80` | `vibrate(HAPTIC_MEDIUM_2)` — a "tan" upward buzz, weak and longer; similar strength to MEDIUM_1 but a different direction (confirmed by feel on device) |
+| Haptics (other) | `5E 02 xx 80` | ACK is returned but no vibration (only 0x03/0x04/0x05 respond) |
+| Stream ON | `5B 01 01` | `enableImuStream(true)` |
+| Stream OFF | `5B 01 00` | `enableImuStream(false)` |
 
 `HAPTIC_MEDIUM` is the 1.1.x name and is kept as a `@Deprecated` alias of `HAPTIC_MEDIUM_1`
 (`0x04`, `DeprecationLevel.WARNING`, `ReplaceWith("FocusPenSdk.HAPTIC_MEDIUM_1")`). New code should use
 `HAPTIC_MEDIUM_1`. `HAPTIC_SOFT_LONG` (`0x05`) never shipped, so it has no alias.
-| Other patterns | `5E 02 xx 80` | ACK is returned but no vibration (only 0x03/0x04/0x05 respond) |
-| Stream ON | `5B 01 01` | `enableImuStream(true)` |
-| Stream OFF | `5B 01 00` | `enableImuStream(false)` |
 
 ### 4-6. IMU frame (0x0032) format
 
@@ -455,7 +455,7 @@ All have `bus=0x0005 / vendor=0x0022 / product=0x5081`.
 
 | Gesture | BLE/fe12 code | HID usage (MSC_SCAN) | Linux key (scan) | Android keycode |
 |---|---|---|---|---|
-| **Press (squeeze)** | — | `0x6E` | `KEY_F19` (189) | `KEYCODE_BUTTON_7` |
+| **Press (squeeze)** | `53` | `0x6E` | `KEY_F19` (189) | `KEYCODE_BUTTON_7` |
 | **Double tap** | `DE` | `0x58` | `KEY_KPENTER` (96) | `KEYCODE_BUTTON_8` |
 | **Swipe up** | `DE→D0` | `0x61` | `KEY_KP9` (73) | `KEYCODE_BUTTON_9` |
 | **Swipe down** | `DE→D0` | `0x5B` | `KEY_KP3` (81) | `KEYCODE_BUTTON_10` |
@@ -508,9 +508,9 @@ It cannot be obtained from an app. The tilt/orient axes can only be used as an a
 
 - `triggerFunction(0, …)` (ColorPick) shows a floating window and cannot be disabled.
   Do not turn it ON except for experiments
-- Re-registration from the same PID is rejected, so re-running `bindEngine()` is effectively
-  once per process (requires a process restart, or `engineUnregister()` → re-registration is
-  impossible because the PID is the same)
+- Re-registration from the same PID is rejected, so `bindEngine()` cannot run again in the
+  same process (effectively once per process). To run it again, restart the process. Calling
+  `engineUnregister()` does not help, because the PID stays the same
 - **`disconnect()` (engineUnbind) does not remove the client record** (measured 2026-11-30):
   unbind then `bindEngine()` again with the same PID returns
   `PencilEngine_TouchFilm: Client <pid> request touch film = true` (W: has been set enabled)
@@ -537,6 +537,7 @@ It cannot be obtained from an app. The tilt/orient axes can only be used as an a
 | `sendRawCommand(bytes: ByteArray): Boolean` | Send an arbitrary fe11 command (§4-8; false if not connected / not ready) |
 | `penVersion(): String?` | Firmware version (obtained after init, §4-7) |
 | `autoRecovery: Boolean` | Automatic reconnect on BT OFF→ON plus init replay (default true). **Does not reconnect after an explicit `disconnect()`** |
+| `emitRawFrames: Boolean` | Whether to send all fe12 frames to `onRawFe12Frame` (default true; heavy at 50 Hz IMU, set false to suppress, §4-8) |
 | `disconnect()` | Disconnect + engineUnbind (does not auto-reconnect on BT recovery after an explicit disconnect; resume with `connect()`) |
 | `isBleConnected(): Boolean` | Connection state |
 | `runInitSequence(onDone: ((ok, total) -> Unit)?)` | Replay the 20-command init |
@@ -558,7 +559,7 @@ both-source delivery as 1.0.0, use `BOTH`.
 | API | Description |
 |---|---|
 | `onKeyEvent(event: KeyEvent): Gesture?` | Call from dispatchKeyEvent. Discriminates by scan code |
-| `Gesture.SQUEEZE / SWIPE_UP / SWIPE_DOWN / DOUBLE_TAP` | Each holds `hidUsage` / `linuxScan` / `androidKeycode` |
+| `Gesture.SQUEEZE / SWIPE_UP / SWIPE_DOWN / DOUBLE_TAP` | Each holds `hidUsage` / `linuxScan` / `androidKeycode` / `label` |
 
 ### PencilEngine
 
@@ -584,6 +585,7 @@ both-source delivery as 1.0.0, use `BOTH`.
 | `canWriteStylusSettings()` / `openWriteSettingsScreen(activity)` | Whether writing is allowed / permission screen (WRITE_SETTINGS) |
 | `setStylusSetting(key, value, allowUnsafe): Boolean` | Write + read-back verification. **ID=0 is rejected by a safety guard** |
 | `restoreStylusDefaults(): Boolean` | Restore the measured defaults (double_click=1 / pinch=3) |
+| `STYLUS_DEFAULTS: Map<String, Int>` | Measured defaults (double_click=1 / pinch=3). Used by `restoreStylusDefaults()` |
 
 ### Listener (all have default implementations; override only what you need)
 
@@ -592,6 +594,8 @@ both-source delivery as 1.0.0, use `BOTH`.
 `onUnknownFrame(raw)` / `onInitComplete(ok, total)` (fired when `runInitSequence` completes) /
 `onPenError(status, message)` / `onRawFe12Frame(raw)` / `onEngineEvent(type, a, b)` /
 `onEngineBound()` / `onEngineDisconnected()`
+
+`ListenerAdapter` is a class with empty implementations of every `Listener` method (for Java callers to override only the methods they need).
 
 ### Coroutine API (suspend — details in §10)
 
@@ -738,6 +742,9 @@ context.startForegroundService(Intent(context, FocusPenService::class.java))
   finish requesting `missingPermissions()` before starting the service
 - **Keep exactly one SDK instance per app** (two instances contend for the GATT connection).
   The template reuses the existing singleton
+- If the OS restarts the service after process death, the SDK singleton is still uninitialized.
+  The service alone cannot restore the SDK, so when `PenSmokeTest.sdk()` is null it logs,
+  calls `stopSelf()`, and returns `START_NOT_STICKY`. It does not ask the OS to restart it
 - ★Limitation (as measured in §7): **gestures (KeyEvent path) require focus, so they are not
   delivered in the background**. Only fe12-based and engine-based events reliably arrive in the background
 

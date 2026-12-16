@@ -88,7 +88,7 @@ class FocusPenSdk(
         /** ペンが画面に接近（fe12 `E2`） */
         fun onHoverProximity() {}
         /**
-         * 押し込み（squeeze）の押下/解放（fe12 `53 01 01/00`）。
+         * 押し込み（squeeze）の押下/解放（fe12 `53 01` / `53 00`）。
          *
          * ★[squeezeSource] が [SqueezeSource.BLE] / [SqueezeSource.BOTH] のときのみ配信
          *   される（既定 [SqueezeSource.KEY_EVENT] では配信されない）。
@@ -229,7 +229,7 @@ class FocusPenSdk(
      * （ベンダー KeyLayout に依存する keyCode は使わない）。
      *
      * ★前提: [bindEngine] 済み（TouchFilm 有効化）かつ自アプリがフォーカスを持つこと。
-     *   ただしダブルタップ(F19)のみ TouchFilm 無関係に届く。
+     *   ただしダブルタップ(KPENTER)のみ TouchFilm 無関係に届く。
      *
      * @return 対応する Gesture（ペン以外のキーは null）
      */
@@ -588,7 +588,7 @@ class FocusPenSdk(
     /**
      * ジェスチャに割り当てられる機能ID（[StylusKey.DOUBLE_CLICK] / [StylusKey.PINCH] の値）。
      *
-     * ★設定UIの全選択肢を実機で順に選んで確定させた対応表（IDはジエステラではなく
+     * ★設定UIの全選択肢を実機で順に選んで確定させた対応表（IDはジェスチャではなく
      *   機能側に紐づくグローバル番号 — double_click=4 と pinch=4 が同じ機能だった）。
      */
     object StylusFunc {

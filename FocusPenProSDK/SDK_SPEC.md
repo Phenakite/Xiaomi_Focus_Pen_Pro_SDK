@@ -4,7 +4,7 @@
 
 **対象**: `:focuspen` ライブラリモジュール（`FocusPenSdk.kt` / `PenGattLink.kt` / `GattTransport.kt`）
 **検証環境**: Xiaomi `piano_global`（25091RP04G）/ Android 16（API 36）/ HyperOS
-**検証日**: 2026-11-27〜28（すべての数値は実機測定値）
+**検証日**: 2026-11-27〜28・11-30（すべての数値は実機測定値）
 
 ---
 
@@ -70,12 +70,12 @@ dependencies {
 **AAR / ローカル Maven として使う場合**
 
 ```bash
-./gradlew :focuspen:publishToMavenLocal   # io.github.milcloline:focuspen:1.0.0
+./gradlew :focuspen:publishToMavenLocal   # io.github.milcloline:focuspen:1.2.1
 ```
 
 ```groovy
 repositories { mavenLocal() }
-dependencies { implementation 'io.github.milcloline:focuspen:1.0.0' }
+dependencies { implementation 'io.github.milcloline:focuspen:1.2.1' }
 ```
 
 `focuspen/build/outputs/aar/focuspen-release.aar` を `libs/` に置いて
@@ -242,13 +242,13 @@ fe12 に返る ACK の**先頭バイト = コマンド先頭バイト | 0x80**�
 
 - セッションID はシステム（`9B6FEF43`）と衝突しない独自値（既定 `ABCD1234`）を推奨
 - 実測: 全20コマンド ACK 成功（`onInitComplete(ok, 20)`）
-- `33` の 4 バイトは固定値で OK、セッションID は `AABBCCDD` 等に差し替え可能
+- `33` の後続 4 バイト（`6B07FCDA`）は固定値で OK、セッションID は `AABBCCDD` 等に差し替え可能
 
 ### 4-4. イベントコード（fe12 通知）
 
 | 先頭バイト | 形式 | 意味 | Listener |
 |---|---|---|---|
-| `53 01 01` / `53 01 00` | 2B | 押し込み 押下/解放 | `onSqueeze(down)`（`squeezeSource` が `BLE`/`BOTH` のときのみ） |
+| `53 01` / `53 00` | 2B | 押し込み 押下/解放 | `onSqueeze(down)`（`squeezeSource` が `BLE`/`BOTH` のときのみ） |
 | `E2 00` | 2B | ホバー近接（画面接近） | `onHoverProximity()` |
 | `DE 00` | 2B | ジェスチャ検知開始 | `onGestureEvent(0xDE, …)` |
 | `D0 00` | 2B | ジェスチャ実行（スワイプ確定） | `onGestureEvent(0xD0, …)` |
@@ -265,14 +265,14 @@ fe12 に返る ACK の**先頭バイト = コマンド先頭バイト | 0x80**�
 | 振動（クリック） | `5E 02 03 80` | `vibrate(HAPTIC_CLICK)` — 強い短いクリック（実機体感確認済み） |
 | 振動（MEDIUM_1） | `5E 02 04 80` | `vibrate(HAPTIC_MEDIUM_1)` — トンと下に振動、弱い長め（実機体感確認済み） |
 | 振動（MEDIUM_2） | `5E 02 05 80` | `vibrate(HAPTIC_MEDIUM_2)` — タンと上に振動、弱い長め。MEDIUM_1 と同程度だが方向が異なる（実機体感確認済み） |
+| 振動（その他） | `5E 02 xx 80` | ACK は返るが振動しない（0x03/0x04/0x05 以外は無反応） |
+| ストリーム ON | `5B 01 01` | `enableImuStream(true)` |
+| ストリーム OFF | `5B 01 00` | `enableImuStream(false)` |
 
 `HAPTIC_MEDIUM` は 1.1.x の名前で、`HAPTIC_MEDIUM_1`（`0x04`）の `@Deprecated` エイリアス
 （`DeprecationLevel.WARNING`・`ReplaceWith("FocusPenSdk.HAPTIC_MEDIUM_1")`）として残している。新規コードは
 `HAPTIC_MEDIUM_1` を使うこと。`HAPTIC_SOFT_LONG`（`0x05`）は未リリースのまま改名されたため
 エイリアスは無い。
-| ※他の pattern | `5E 02 xx 80` | ACK は返るが振動しない（0x03/0x04/0x05 以外は無反応） |
-| ストリーム ON | `5B 01 01` | `enableImuStream(true)` |
-| ストリーム OFF | `5B 01 00` | `enableImuStream(false)` |
 
 ### 4-6. IMU フレーム（0x0032）形式
 
@@ -411,7 +411,7 @@ onChange(int type, int a, int b)
 | 4 | ブラシ設定を表示 | |
 | 5 | ショートカットパネル表示 | |
 
-- **ID はジエステラ側ではなく機能側に紐づくグローバル番号**（`double_click=4` と
+- **ID はジェスチャ側ではなく機能側に紐づくグローバル番号**（`double_click=4` と
   `pinch=4` が同一機能「ブラシ設定表示」だったことで確定）
 - 設定画面の選択肢は上記のみ（追加項目なし＝表は完全）
 - `observeStylusSettings()` が設定UIからの連続書き込みを全て捕捉することを実測
@@ -449,7 +449,7 @@ Mi Canvas 側は `stylus_double_click_status` を **ContentObserver で監視**�
 
 | ジェスチャ | BLE/fe12 コード | HID usage (MSC_SCAN) | Linux キー（scan） | Android キーコード |
 |---|---|---|---|---|
-| **押し込み (squeeze)** | — | `0x6E` | `KEY_F19` (189) | `KEYCODE_BUTTON_7` |
+| **押し込み (squeeze)** | `53` | `0x6E` | `KEY_F19` (189) | `KEYCODE_BUTTON_7` |
 | **ダブルタップ** | `DE` | `0x58` | `KEY_KPENTER` (96) | `KEYCODE_BUTTON_8` |
 | **スワイプ上** | `DE→D0` | `0x61` | `KEY_KP9` (73) | `KEYCODE_BUTTON_9` |
 | **スワイプ下** | `DE→D0` | `0x5B` | `KEY_KP3` (81) | `KEYCODE_BUTTON_10` |
@@ -501,8 +501,9 @@ nRF Connect にも届かない（info.md §12-1 と整合）。
 
 - `triggerFunction(0, …)`（ColorPick）は浮遊ウィンドウを出す＆無効化できない。
   実験以外で ON にしないこと
-- 同一 PID からの再登録は拒否されるため、`bindEngine()` の再実行はプロセス再起動を
-  挟むか `engineUnregister()` → （PIDが同じなので）再登録は不可。実質 1 回/プロセス
+- 同一 PID からの再登録は拒否されるため、`bindEngine()` の再実行は同じプロセス内では不可
+  （実質 1 回/プロセス）。再実行するにはプロセスを再起動する。`engineUnregister()` を呼んでも
+  PID は同じなので再登録できない
 - **`disconnect()`（engineUnbind）では client record が消えない**（2026-11-30 実測）:
   同一 PID で unbind → 再 bindEngine すると、再登録なしで
   `PencilEngine_TouchFilm: Client <pid> request touch film = true`（W: has been set enabled）
@@ -527,6 +528,7 @@ nRF Connect にも届かない（info.md §12-1 と整合）。
 | `sendRawCommand(bytes: ByteArray): Boolean` | 任意の fe11 コマンド送信（§4-8。未接続・準備未完了なら false） |
 | `penVersion(): String?` | ファームウェアバージョン（init 後に取得、§4-7） |
 | `autoRecovery: Boolean` | BT OFF→ON の自動再接続＋init 再生（既定 true）。**明示 `disconnect()` 後は再接続しない** |
+| `emitRawFrames: Boolean` | すべての fe12 フレームを `onRawFe12Frame` に流すか（既定 true。IMU 50Hz では重いので false で抑止、§4-8） |
 | `disconnect()` | 切断＋engineUnbind（明示切断後の BT 復帰では自動再接続しない。再開は `connect()`） |
 | `isBleConnected(): Boolean` | 接続状態 |
 | `runInitSequence(onDone: ((ok, total) -> Unit)?)` | 20コマンド init 再生 |
@@ -547,7 +549,7 @@ nRF Connect にも届かない（info.md §12-1 と整合）。
 | API | 説明 |
 |---|---|
 | `onKeyEvent(event: KeyEvent): Gesture?` | dispatchKeyEvent から呼ぶ。スキャンコード判別 |
-| `Gesture.SQUEEZE / SWIPE_UP / SWIPE_DOWN / DOUBLE_TAP` | 各 `hidUsage` / `linuxScan` / `androidKeycode` を保持 |
+| `Gesture.SQUEEZE / SWIPE_UP / SWIPE_DOWN / DOUBLE_TAP` | 各 `hidUsage` / `linuxScan` / `androidKeycode` / `label` を保持 |
 
 ### PencilEngine
 
@@ -573,6 +575,7 @@ nRF Connect にも届かない（info.md §12-1 と整合）。
 | `canWriteStylusSettings()` / `openWriteSettingsScreen(activity)` | 書き込み可否 / 許可画面（WRITE_SETTINGS） |
 | `setStylusSetting(key, value, allowUnsafe): Boolean` | 書き込み＋読み戻し確認。**ID=0 は safety ガードで拒否** |
 | `restoreStylusDefaults(): Boolean` | 実測既定値（double_click=1 / pinch=3）へ復元 |
+| `STYLUS_DEFAULTS: Map<String, Int>` | 実測の既定値（double_click=1 / pinch=3）。`restoreStylusDefaults()` が使用 |
 
 ### Listener（すべてデフォルト実装つき・必要なものだけ override）
 
@@ -581,6 +584,8 @@ nRF Connect にも届かない（info.md §12-1 と整合）。
 `onUnknownFrame(raw)` / `onInitComplete(ok, total)`（`runInitSequence` 完了時に発火）/
 `onPenError(status, message)` / `onRawFe12Frame(raw)` / `onEngineEvent(type, a, b)` /
 `onEngineBound()` / `onEngineDisconnected()`
+
+`ListenerAdapter` は `Listener` の全メソッドを空実装したクラス（Java から必要なメソッドだけ override する用）。
 
 ### Coroutine API（suspend — 詳細は §10）
 
@@ -726,6 +731,9 @@ context.startForegroundService(Intent(context, FocusPenService::class.java))
   サービス起動前に `missingPermissions()` の要求を済ませておくこと
 - **SDK インスタンスはアプリ内に 1 つだけ**にすること（2 つ作ると GATT 接続が競合する）。
   テンプレートは既存シングルトンを再利用する形になっている
+- プロセス終了後に OS がサービスを再起動しても、SDK のシングルトンは未初期化のままになる。
+  サービス単体では SDK を復元できないため、`PenSmokeTest.sdk()` が null ならログを出して
+  `stopSelf()` し、`START_NOT_STICKY` を返す。OS による再起動は要求しない
 - ★限界（§7 実測どおり）: **ジェスチャ（KeyEvent 経路）はフォーカス必須のため背面では
   届かない**。背面で確実に届くのは fe12 系・engine 系のみ
 

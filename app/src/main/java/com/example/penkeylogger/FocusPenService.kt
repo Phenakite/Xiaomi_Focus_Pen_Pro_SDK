@@ -45,6 +45,8 @@ class FocusPenService : Service() {
         }
         startAsForeground()   // startForegroundService 後 5 秒以内に必須
 
+        // プロセス終了後の再起動ではシングルトンが未初期化のままなので、この分岐に入る。
+        // サービス単体では SDK を再生成できないため、再起動は要求しない。
         val sdk = PenSmokeTest.sdk() ?: run {
             Log.w(TAG, "SDK 未初期化（PenSmokeTest.start() を先に呼ぶ）→ 停止")
             stopSelf()
@@ -56,7 +58,9 @@ class FocusPenService : Service() {
         // ── 背面でやりたいことをここに書く（例） ──
         // sdk.listener 経由で届くイベントを使う、必要なら Notification に変換する等。
         // （本テンプレートは既存 Listener のログ出力をそのまま使うため追加処理なし）
-        return START_STICKY   // OS に殺されたら再起動を要求
+        // SDK はプロセス内シングルトンのみ。プロセスが死ぬと再起動しても復元できないため
+        // START_STICKY は使わない。再起動が必要ならアプリ側で SDK を復元できる holder を使うこと。
+        return START_NOT_STICKY
     }
 
     /** バインド不要（startForegroundService のみで使う） */

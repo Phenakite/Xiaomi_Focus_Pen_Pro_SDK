@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- `FocusPenService` が SDK 初期化済みでも `START_STICKY` を返していた矛盾を解消し、常に `START_NOT_STICKY` を返すようにした。プロセス終了後は `PenSmokeTest.sdk()` が null のまま再起動され、サービス単体では SDK を復元できないため。
+
 ## 1.2.1
 
 ### Changed
