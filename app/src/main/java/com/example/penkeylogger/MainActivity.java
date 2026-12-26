@@ -16,14 +16,15 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.*;
 
+import android.bluetooth.BluetoothDevice;
+
+import io.github.milcloline.focuspen.FocusPenSdk;
 import moe.shizuku.priv.api.IPencilUserServiceCallback;
 
 public class MainActivity extends Activity
         implements XiaomiFocusPenBridge.Listener {
 
     private static final String TAG = "PenKey";
-    /** テスト用ダミー（有効な MAC 形式。実機のアドレスは connectAuto() で自動解決する） */
-    private static final String PEN_ADDRESS = "00:11:22:33:44:55";
     private static final int REQ_PERMISSION = 1;
     private static final int REQ_SHIZUKU = 2;
 
@@ -32,6 +33,7 @@ public class MainActivity extends Activity
     private View hoverIndicator;
     private ScrollView logScroll;   // ログの自動スクロール用
     private XiaomiFocusPenBridge pen;
+    private PenTelemetry telemetry; // 右半分のグラフへ流す受信データ
 
     // ==== PencilEngine 用 ====
     private ServiceConnection engineConn;
@@ -54,27 +56,30 @@ public class MainActivity extends Activity
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        telemetry = PenTelemetry.get();
+
+        // 左半分: 操作系 + ログ、右半分: 受信データのリアルタイム曲線
         LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(48, 48, 48, 48);
+        root.setOrientation(LinearLayout.HORIZONTAL);
+        root.setPadding(dp(6), dp(6), dp(6), dp(6));
+
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        root.addView(left, new LinearLayout.LayoutParams(0, -1, 1f));
 
         batteryLabel = new TextView(this);
-        batteryLabel.setTextSize(18);
+        batteryLabel.setTextSize(12);
         batteryLabel.setText("Battery: --");
-        root.addView(batteryLabel);
+        left.addView(batteryLabel);
 
         hoverIndicator = new View(this);
         hoverIndicator.setBackgroundColor(0xFFCCCCCC);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 120);
-        lp.topMargin = 24;
-        root.addView(hoverIndicator, lp);
+        LinearLayout.LayoutParams hoverLp = new LinearLayout.LayoutParams(-1, dp(32));
+        hoverLp.topMargin = dp(4);
+        hoverLp.bottomMargin = dp(4);
+        left.addView(hoverIndicator, hoverLp);
 
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setPadding(0, 24, 0, 24);
-
-        Button btnConnect = new Button(this);
-        btnConnect.setText("Connect Pen");
+        Button btnConnect = makeButton("Connect Pen");
         btnConnect.setOnClickListener(v -> {
             // 権限が未許可のまま connectGatt() を呼ぶと SecurityException で落ちる
             if (!hasBtConnectPermission()) {
@@ -84,15 +89,11 @@ public class MainActivity extends Activity
             }
             connectPen();
         });
-        btnRow.addView(btnConnect);
 
-        Button btnEngine = new Button(this);
-        btnEngine.setText("Bind Engine");
+        Button btnEngine = makeButton("Bind Engine");
         btnEngine.setOnClickListener(v -> bindPencilEngine());
-        btnRow.addView(btnEngine);
 
-        Button btnVib = new Button(this);
-        btnVib.setText("Vibrate");
+        Button btnVib = makeButton("Vibrate");
         btnVib.setOnClickListener(v -> {
             if (pen.isConnected()) {
                 pen.vibrate(XiaomiFocusPenBridge.HAPTIC_CLICK);
@@ -100,32 +101,18 @@ public class MainActivity extends Activity
                 log("BLE not connected");
             }
         });
-        btnRow.addView(btnVib);
-
-        root.addView(btnRow);
 
         // triggerFunction の機能トグル（0=ColorPick 1=Posture 2=TouchFilm）
-        LinearLayout btnRow2 = new LinearLayout(this);
-        btnRow2.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow2.setPadding(0, 0, 0, 24);
-
-        Button btnFilm = new Button(this);
-        btnFilm.setText("TouchFilm");
+        Button btnFilm = makeButton("TouchFilm");
         btnFilm.setOnClickListener(v -> toggleFeature(2, "TouchFilm"));
-        btnRow2.addView(btnFilm);
 
-        Button btnPosture = new Button(this);
-        btnPosture.setText("Posture");
+        Button btnPosture = makeButton("Posture");
         btnPosture.setOnClickListener(v -> toggleFeature(1, "Posture"));
-        btnRow2.addView(btnPosture);
 
-        Button btnColor = new Button(this);
-        btnColor.setText("ColorPick");
+        Button btnColor = makeButton("ColorPick");
         btnColor.setOnClickListener(v -> toggleFeature(0, "ColorPick"));
-        btnRow2.addView(btnColor);
 
-        Button btnImu = new Button(this);
-        btnImu.setText("IMU");
+        Button btnImu = makeButton("IMU");
         btnImu.setOnClickListener(v -> {
             imuStreamOn = !imuStreamOn;
             if (pen.isConnected()) {
@@ -137,10 +124,8 @@ public class MainActivity extends Activity
                 imuStreamOn = !imuStreamOn;
             }
         });
-        btnRow2.addView(btnImu);
 
-        Button btnInit = new Button(this);
-        btnInit.setText("INIT");
+        Button btnInit = makeButton("INIT");
         btnInit.setOnClickListener(v -> {
             if (!pen.isConnected()) { log("BLE not connected"); return; }
             log("init シーケンス（20コマンド）を再生します…");
@@ -149,19 +134,63 @@ public class MainActivity extends Activity
                 log("✅ init 完了 → IMU/ジェスチャストリーム有効 (0x0032 を観測します)");
             });
         });
-        btnRow2.addView(btnInit);
 
-        root.addView(btnRow2);
+        // 半分幅でも収まるよう 2 列に配置
+        addButtonRow(left, btnConnect, btnEngine);
+        addButtonRow(left, btnVib, btnInit);
+        addButtonRow(left, btnFilm, btnPosture);
+        addButtonRow(left, btnColor, btnImu);
 
         tv = new TextView(this);
-        tv.setTextSize(11);
+        tv.setTextSize(8);
         tv.setText("=== Xiaomi Focus Pen SDK ===\n");
         ScrollView sv = new ScrollView(this);
         logScroll = sv;   // log() の自動スクロール用
         sv.addView(tv);
-        root.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout.LayoutParams logLp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        logLp.topMargin = dp(4);
+        left.addView(sv, logLp);
+
+        ScrollView graphScroll = new ScrollView(this);
+        graphScroll.setFillViewport(true);
+        PenGraphView graphView = new PenGraphView(this);
+        graphScroll.addView(graphView, new ScrollView.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams graphLp = new LinearLayout.LayoutParams(0, -1, 1f);
+        graphLp.leftMargin = dp(6);
+        root.addView(graphScroll, graphLp);
 
         setContentView(root);
+
+        // Kotlin SDK (FocusPenSdk) 側で受信したデータもすべてグラフへ流す
+        PenSmokeTest.setSink(new PenSmokeTest.Sink() {
+            @Override public void onPenConnected() { telemetry.event("BLE ready", 0xFF66BB6A); }
+            @Override public void onPenDisconnected() { telemetry.event("BLE disc", 0xFFEF5350); }
+            @Override public void onSqueeze(boolean down) {
+                telemetry.pushSqueeze(down);
+                telemetry.event(down ? "SQ down (BLE)" : "SQ up (BLE)", 0xFFEF5350);
+            }
+            @Override public void onHoverProximity() { telemetry.event("Hover", 0xFF26C6DA); }
+            @Override public void onBattery(int levelPercent) { telemetry.pushBattery(levelPercent); }
+            @Override public void onInitComplete(int okCount, int total) {
+                telemetry.event("Init " + okCount + "/" + total, 0xFF66BB6A);
+            }
+            @Override public void onPenError(int status, String message) {
+                telemetry.event("Err " + status, 0xFFEF5350);
+            }
+            @Override public void onRawFe12Frame(byte[] raw) { telemetry.pushRawFrame(raw); }
+            @Override public void onGestureEvent(int code, byte[] payload) {
+                telemetry.pushGesture(code);
+                telemetry.event(String.format("GEST 0x%02X", code), 0xFF26C6DA);
+            }
+            @Override public void onEngineBound() { telemetry.event("Engine bound", 0xFF66BB6A); }
+            @Override public void onEngineEvent(int type, int a, int b) {
+                telemetry.pushEngineRaw(new int[]{type, a, b});
+            }
+            @Override public void onEngineDisconnected() { telemetry.event("Engine disc", 0xFFEF5350); }
+            @Override public void onImuFrame(short[] axes, byte[] raw) { telemetry.pushImuFrame(axes); }
+            @Override public void onUnknownFrame(byte[] raw) { /* raw は onRawFe12Frame で反映済み */ }
+        });
+
         // ★自動発見検証: Kotlin SDK（connectAuto）のみでペンを見つけて接続する
         PenSmokeTest.start(this);
         pen = new XiaomiFocusPenBridge(this, this);
@@ -194,6 +223,36 @@ public class MainActivity extends Activity
         }
     }
 
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private Button makeButton(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(10);
+        b.setAllCaps(false);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setPadding(dp(2), dp(2), dp(2), dp(2));
+        b.setSingleLine(true);
+        return b;
+    }
+
+    private void addButtonRow(LinearLayout parent, Button... buttons) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
+        rowLp.bottomMargin = dp(2);
+        for (Button b : buttons) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            lp.leftMargin = dp(1);
+            lp.rightMargin = dp(1);
+            row.addView(b, lp);
+        }
+        parent.addView(row, rowLp);
+    }
+
     @Override
     protected void onDestroy() {
         // ServiceConnection / UserService を放っておくとリークする
@@ -212,12 +271,36 @@ public class MainActivity extends Activity
             userService = null;
         }
         if (pen != null) pen.disconnect();
+        PenSmokeTest.setSink(null);
         super.onDestroy();
     }
 
+    /**
+     * Kotlin SDK の自動発見（キャッシュ → Secure設定 → ボンディング → 接続中 → BLEスキャン）
+     * でペンのアドレスを解決し、そのアドレスで Java ブリッジを接続する。
+     */
     private void connectPen() {
-        pen.connect(PEN_ADDRESS);
-        log("Connecting BLE to " + PEN_ADDRESS + " ...");
+        if (pen.isConnected()) {
+            log("既に接続済みです");
+            return;
+        }
+        FocusPenSdk sdk = PenSmokeTest.sdk();
+        if (sdk == null) {
+            log("❌ SDK が初期化されていません");
+            return;
+        }
+        log("🔍 ペンを自動発見します…");
+        sdk.resolvePenAddress((BluetoothDevice dev, String how) -> {
+            if (dev == null) {
+                log("❌ ペンが見つかりません (" + how + ")");
+            } else {
+                String addr = dev.getAddress();
+                log("✅ ペン解決: " + addr + " via " + how);
+                pen.connect(addr);
+                log("Connecting BLE to " + addr + " ...");
+            }
+            return kotlin.Unit.INSTANCE;
+        });
     }
 
     @Override
@@ -225,8 +308,8 @@ public class MainActivity extends Activity
                                            int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode != REQ_PERMISSION) return;
-        if (grantResults.length > 0
-                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        // 複数権限を要求するので、結果後に必須権限の現在状態で判定する
+        if (hasBtConnectPermission()) {
             connectPen();
         } else {
             log("❌ BLUETOOTH_CONNECT が拒否されました");
@@ -259,11 +342,26 @@ public class MainActivity extends Activity
     }
 
     private void requestBtPermission() {
-        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return;
-        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
-                != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(
-                new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQ_PERMISSION);
+        java.util.List<String> perms = new java.util.ArrayList<>();
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                    != PackageManager.PERMISSION_GRANTED) {
+                perms.add(Manifest.permission.BLUETOOTH_CONNECT);
+            }
+            // ④BLEスキャン用（無くても②③の経路で解決できる）
+            if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)
+                    != PackageManager.PERMISSION_GRANTED) {
+                perms.add(Manifest.permission.BLUETOOTH_SCAN);
+            }
+        } else {
+            // 〜API 30: BLEスキャンには位置情報権限が必要
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                    != PackageManager.PERMISSION_GRANTED) {
+                perms.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            }
+        }
+        if (!perms.isEmpty()) {
+            requestPermissions(perms.toArray(new String[0]), REQ_PERMISSION);
         }
     }
 
@@ -352,6 +450,7 @@ public class MainActivity extends Activity
                         @Override
                         public void onEngineEvent(int code, int a, int b,
                                                    int c, String data) {
+                            telemetry.pushEngineRaw(new int[]{code, a, b, c});
                             log("🔔 PencilEvent code=" + code
                                     + " [" + a + "," + b + "," + c + "] " + data);
                         }
@@ -749,14 +848,17 @@ public class MainActivity extends Activity
                 try { raw = data.marshall(); } catch (Throwable ignored) {}
 
                 int ints = Math.min(avail / 4, 12);
+                int[] parsed = new int[ints];
                 StringBuilder sb = new StringBuilder();
                 StringBuilder hx = new StringBuilder();
                 for (int i = 0; i < ints; i++) {
                     int iv = data.readInt();
+                    parsed[i] = iv;
                     if (i > 0) { sb.append(','); hx.append(','); }
                     sb.append(iv);
                     hx.append(String.format("0x%08X", iv));
                 }
+                if (ints > 0) telemetry.pushEngineRaw(parsed);
                 log("🔔 PencilEvent cb=" + id + " txn=" + code + " avail=" + avail + "B ["
                         + sb + "]  hex=[" + hx + "]"
                         + (avail % 4 != 0 ? "  raw=" + hex(raw) : ""));
@@ -777,25 +879,47 @@ public class MainActivity extends Activity
 
     // ==================== PenBridge.Listener ====================
 
-    @Override public void onPenConnected() { log("✅ Pen BLE connected"); }
-    @Override public void onPenDisconnected() { log("❌ Pen BLE disconnected"); }
+    @Override public void onPenConnected() {
+        log("✅ Pen BLE connected");
+        telemetry.event("BLE connected", 0xFF66BB6A);
+    }
+    @Override public void onPenDisconnected() {
+        log("❌ Pen BLE disconnected");
+        telemetry.event("BLE disconnected", 0xFFEF5350);
+    }
 
     @Override
     public void onHoverProximity() {
         log("🔍 HOVER (pen near screen)");
+        telemetry.event("Hover", 0xFF26C6DA);
         hoverIndicator.setBackgroundColor(0xFF4CAF50);
         hoverIndicator.postDelayed(() ->
             hoverIndicator.setBackgroundColor(0xFFCCCCCC), 3000);
     }
 
-    @Override public void onButtonPressed() { log("🔘 BUTTON down (squeeze検知)"); }
-    @Override public void onButtonReleased() { log("🔘 BUTTON up"); }
+    @Override public void onButtonPressed() {
+        log("🔘 BUTTON down (squeeze検知)");
+        telemetry.pushSqueeze(true);
+        telemetry.event("Button down", 0xFFEF5350);
+    }
+    @Override public void onButtonReleased() {
+        log("🔘 BUTTON up");
+        telemetry.pushSqueeze(false);
+        telemetry.event("Button up", 0xFF66BB6A);
+    }
 
     /** 0x0032 IMU フレーム（50Hz）。ログ流量制限のため 1秒に1本だけ表示 */
     private long lastImuLog = 0;
 
     @Override
+    public void onRawFe12Frame(byte[] raw) {
+        // 全 fe12 フレーム（IMU 全軸・ACK・未知フレーム含む）をグラフへ反映する
+        telemetry.pushRawFrame(raw);
+    }
+
+    @Override
     public void onImuFrame(short[] axes, byte[] raw) {
+        // IMU は onRawFe12Frame 側で全軸を反映済み。ここはログのみ（1Hz に間引く）
         long now = android.os.SystemClock.uptimeMillis();
         if (now - lastImuLog < 1000) return;
         lastImuLog = now;
@@ -809,6 +933,8 @@ public class MainActivity extends Activity
 
     @Override
     public void onGestureEvent(int code, byte[] payload) {
+        telemetry.pushGesture(code);
+        telemetry.event(String.format("GEST 0x%02X", code), 0xFF26C6DA);
         log("✏️ [GEST-EVT] 0x" + Integer.toHexString(code).toUpperCase()
                 + (payload != null && payload.length > 1
                    ? " payload=" + hex(payload) : ""));
@@ -817,6 +943,7 @@ public class MainActivity extends Activity
     @Override
     public void onBatteryLevel(int percent) {
         batteryLabel.setText("Battery: " + percent + "%");
+        telemetry.pushBattery(percent);
     }
 
     // ==================== 標準イベント（参考） ====================
@@ -836,6 +963,7 @@ public class MainActivity extends Activity
                 scan = (Integer) v;
             } catch (Throwable ignored) {
             }
+            telemetry.pushKey(event.getKeyCode(), scan);
             log("[KEY] " + KeyEvent.keyCodeToString(event.getKeyCode())
                     + (scan >= 0 ? String.format(" scan=0x%02X", scan) : "")
                     + " src=0x" + Integer.toHexString(event.getSource())
@@ -844,7 +972,10 @@ public class MainActivity extends Activity
             // ※ KEYCODE_BUTTON_* への変換はベンダー KL 依存なので、
             //    スキャンコード（Linux キーコード）で判定するのが確実。
             String g = gestureName(scan);
-            if (g != null) log("🖊️ [GESTURE] " + g);
+            if (g != null) {
+                log("🖊️ [GESTURE] " + g);
+                telemetry.event(g.split(" ")[0], 0xFF66BB6A);
+            }
         }
         return super.dispatchKeyEvent(event);
     }
@@ -867,10 +998,12 @@ public class MainActivity extends Activity
         int a = event.getActionMasked();
         if (a == MotionEvent.ACTION_HOVER_ENTER) {
             log("[HOVER] x=" + event.getX() + " y=" + event.getY());
+            telemetry.event("Hover enter", 0xFF26C6DA);
         } else if (a == MotionEvent.ACTION_HOVER_EXIT) {
             hoverIndicator.setBackgroundColor(0xFFCCCCCC);
         } else if (a == MotionEvent.ACTION_SCROLL) {
             // 側旋（ペンの軸回転）がスクロールとして来る可能性の観測
+            telemetry.event("Scroll", 0xFFAB47BC);
             log("[SCROLL] v=" + event.getAxisValue(MotionEvent.AXIS_VSCROLL)
                     + " h=" + event.getAxisValue(MotionEvent.AXIS_HSCROLL));
         }
@@ -879,14 +1012,17 @@ public class MainActivity extends Activity
         if (event.getSource() == (event.getSource() | android.view.InputDevice.SOURCE_CLASS_POINTER)
                 && (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
                     || event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER)) {
+            float pressure = event.getPressure();
+            float tilt = event.getAxisValue(MotionEvent.AXIS_TILT);
+            float ori = event.getAxisValue(MotionEvent.AXIS_ORIENTATION);
+            // グラフには全イベントを反映（ログのみ 250ms に間引く）
+            telemetry.pushStylus(pressure, tilt, ori, event.getX(), event.getY());
             long now = android.os.SystemClock.uptimeMillis();
             if (now - lastAxisLog > 250) {
                 lastAxisLog = now;
-                float tilt = event.getAxisValue(MotionEvent.AXIS_TILT);
-                float ori = event.getAxisValue(MotionEvent.AXIS_ORIENTATION);
                 log("[STYLUS] act=" + MotionEvent.actionToString(a)
                         + " x=" + event.getX() + " y=" + event.getY()
-                        + " pressure=" + event.getPressure()
+                        + " pressure=" + pressure
                         + String.format(" tilt=%.3f orient=%.3f", tilt, ori));
             }
         }
@@ -898,14 +1034,17 @@ public class MainActivity extends Activity
         // ペン先タッチ（描画）時のスタイラス軸も同じフォーマットで観測する
         if (event.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
                 || event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER) {
+            float pressure = event.getPressure();
+            float tilt = event.getAxisValue(MotionEvent.AXIS_TILT);
+            float ori = event.getAxisValue(MotionEvent.AXIS_ORIENTATION);
+            // グラフには全イベントを反映（ログのみ 250ms に間引く）
+            telemetry.pushStylus(pressure, tilt, ori, event.getX(), event.getY());
             long now = android.os.SystemClock.uptimeMillis();
             if (now - lastAxisLog > 250) {
                 lastAxisLog = now;
-                float tilt = event.getAxisValue(MotionEvent.AXIS_TILT);
-                float ori = event.getAxisValue(MotionEvent.AXIS_ORIENTATION);
                 log("[TOUCH] act=" + MotionEvent.actionToString(event.getActionMasked())
                         + " x=" + event.getX() + " y=" + event.getY()
-                        + " pressure=" + event.getPressure()
+                        + " pressure=" + pressure
                         + String.format(" tilt=%.3f orient=%.3f", tilt, ori));
             }
         }

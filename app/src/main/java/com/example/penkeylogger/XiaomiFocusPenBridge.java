@@ -59,6 +59,8 @@ public class XiaomiFocusPenBridge {
         default void onImuFrame(short[] axes, byte[] raw) {}
         /** ジェスチャ検知 (0xDE=開始 / 0xD0=実行) */
         default void onGestureEvent(int code, byte[] payload) {}
+        /** fe12 の全フレーム（ACK・未知フレーム含む生データ。デバッグ可視化用） */
+        default void onRawFe12Frame(byte[] raw) {}
     }
 
     private final Context ctx;
@@ -341,6 +343,9 @@ public class XiaomiFocusPenBridge {
 
             if (CHR_FE12.equals(ch.getUuid())) {
                 byte b0 = v[0];
+                // 全 fe12 フレームをデバッグ可視化（グラフ）へ流す
+                final byte[] rawFrame = v.clone();
+                post(() -> listener.onRawFe12Frame(rawFrame));
                 // ACK 形式（先頭バイトの 0x80 立ち）は init スレッドの待ちに渡す
                 if ((b0 & 0x80) != 0) {
                     ackQueue.offer(v);

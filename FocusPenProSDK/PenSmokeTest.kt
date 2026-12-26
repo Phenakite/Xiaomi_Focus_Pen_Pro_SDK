@@ -21,6 +21,32 @@ object PenSmokeTest {
 
     private var pen: FocusPenSdk? = null
 
+    /**
+     * デバッグアプリ等が受信データをグラフへ流すための任意フック。
+     * 未設定なら従来どおり Log 出力のみで、サンプル単体でもコンパイルできる。
+     */
+    open class Sink {
+        open fun onPenConnected() {}
+        open fun onPenDisconnected() {}
+        open fun onSqueeze(down: Boolean) {}
+        open fun onHoverProximity() {}
+        open fun onBattery(levelPercent: Int) {}
+        open fun onInitComplete(okCount: Int, total: Int) {}
+        open fun onPenError(status: Int, message: String) {}
+        open fun onRawFe12Frame(raw: ByteArray) {}
+        open fun onGestureEvent(code: Int, payload: ByteArray) {}
+        open fun onEngineBound() {}
+        open fun onEngineEvent(type: Int, a: Int, b: Int) {}
+        open fun onEngineDisconnected() {}
+        open fun onImuFrame(axes: ShortArray, raw: ByteArray) {}
+        open fun onUnknownFrame(raw: ByteArray) {}
+    }
+
+    private var sink: Sink? = null
+
+    @JvmStatic
+    fun setSink(s: Sink?) { sink = s }
+
     /** 振動パターンプローブ中の id（-1 = プローブ外）。onRawFe12Frame の ACK 記録用 */
     @Volatile private var probePending: Int = -1
 
@@ -28,18 +54,24 @@ object PenSmokeTest {
     fun start(activity: Activity): FocusPenSdk {
         pen?.let { return it }   // Activity 再生成時にインスタンスを重複させない
         val sdk = FocusPenSdk(activity, object : FocusPenSdk.Listener {
-            override fun onPenConnected() { Log.d(TAG, "① BLE ready") }
-            override fun onPenDisconnected() { Log.d(TAG, "① BLE disconnected") }
-            override fun onSqueeze(down: Boolean) { Log.d(TAG, "① fe12 squeeze down=$down") }
-            override fun onHoverProximity() { Log.d(TAG, "① fe12 hover") }
-            override fun onBattery(levelPercent: Int) { Log.d(TAG, "① battery=$levelPercent%") }
+            override fun onPenConnected() { Log.d(TAG, "① BLE ready"); sink?.onPenConnected() }
+            override fun onPenDisconnected() { Log.d(TAG, "① BLE disconnected"); sink?.onPenDisconnected() }
+            override fun onSqueeze(down: Boolean) {
+                Log.d(TAG, "① fe12 squeeze down=$down"); sink?.onSqueeze(down)
+            }
+            override fun onHoverProximity() { Log.d(TAG, "① fe12 hover"); sink?.onHoverProximity() }
+            override fun onBattery(levelPercent: Int) {
+                Log.d(TAG, "① battery=$levelPercent%"); sink?.onBattery(levelPercent)
+            }
             override fun onInitComplete(okCount: Int, total: Int) {
-                Log.d(TAG, "① init $okCount/$total")
+                Log.d(TAG, "① init $okCount/$total"); sink?.onInitComplete(okCount, total)
             }
             override fun onPenError(status: Int, message: String) {
                 Log.w(TAG, "① error status=$status $message")
+                sink?.onPenError(status, message)
             }
             override fun onRawFe12Frame(raw: ByteArray) {
+                sink?.onRawFe12Frame(raw)
                 // ACK 等を観察（間引きなし）
                 val b0 = raw[0].toInt() and 0xFF
                 if (b0 == 0x81) Log.d(TAG, "① version ACK: ${raw.joinToString(" ") { "%02X".format(it) }}")
@@ -55,10 +87,23 @@ object PenSmokeTest {
             }
             override fun onGestureEvent(code: Int, payload: ByteArray) {
                 Log.d(TAG, "① onGestureEvent(code=0x%02X len=%d)".format(code, payload.size))
+                sink?.onGestureEvent(code, payload)
             }
-            override fun onEngineBound() { Log.d(TAG, "② engine bound (登録+TouchFilm+Posture 完了)") }
+            override fun onEngineBound() {
+                Log.d(TAG, "② engine bound (登録+TouchFilm+Posture 完了)"); sink?.onEngineBound()
+            }
             override fun onEngineEvent(type: Int, a: Int, b: Int) {
                 Log.d(TAG, "② onChange(type=$type, a=$a, b=$b)")
+                sink?.onEngineEvent(type, a, b)
+            }
+            override fun onEngineDisconnected() {
+                Log.d(TAG, "② engine disconnected"); sink?.onEngineDisconnected()
+            }
+            override fun onImuFrame(axes: ShortArray, raw: ByteArray) {
+                sink?.onImuFrame(axes, raw)
+            }
+            override fun onUnknownFrame(raw: ByteArray) {
+                sink?.onUnknownFrame(raw)
             }
         })
         // ①: ペンを自動発見して接続（アドレスのハードコードなし）
