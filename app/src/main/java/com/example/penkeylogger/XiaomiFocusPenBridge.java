@@ -211,11 +211,20 @@ public class XiaomiFocusPenBridge {
     private boolean waitAck(byte cmdFirst, long timeoutMs) {
         int want = (cmdFirst & 0xFF) | 0x80;
         long deadline = android.os.SystemClock.uptimeMillis() + timeoutMs;
-        while (android.os.SystemClock.uptimeMillis() < deadline) {
-            byte[] f = ackQueue.poll();
-            if (f != null && f.length > 0 && (f[0] & 0xFF) == want) return true;
+        while (true) {
+            long remain = deadline - android.os.SystemClock.uptimeMillis();
+            if (remain <= 0) return false;
+            // ブロッキング取得（非ブロッキング poll のループは 1 コアを占有する）
+            byte[] f;
+            try {
+                f = ackQueue.poll(remain, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            if (f == null) return false;
+            if (f.length > 0 && (f[0] & 0xFF) == want) return true;
         }
-        return false;
     }
 
     private static String toHex(byte[] b) {
@@ -348,7 +357,7 @@ public class XiaomiFocusPenBridge {
                 post(() -> listener.onRawFe12Frame(rawFrame));
                 // ACK 形式（先頭バイトの 0x80 立ち）は init スレッドの待ちに渡す
                 if ((b0 & 0x80) != 0) {
-                    ackQueue.offer(v);
+                    ackQueue.offer(v.clone());
                 }
                 if (b0 == EVT_BTN && v.length >= 2) {
                     if (v[1] == 0x01) post(() -> listener.onButtonPressed());
