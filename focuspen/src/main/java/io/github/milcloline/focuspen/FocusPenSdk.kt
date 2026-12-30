@@ -263,11 +263,11 @@ class FocusPenSdk(
     // ---- Coroutine API: 待ち合わせリスト（resume 後はすぐ掃除される） ----
     private val waitConnected = CopyOnWriteArrayList<CancellableContinuation<Boolean>>()
     private val waitInit = CopyOnWriteArrayList<CancellableContinuation<Pair<Int, Int>>>()
-    private val waitGesture = CopyOnWriteArrayList<Pair<Gesture, CancellableContinuation<Gesture>>>()
+    private val waitGesture = CopyOnWriteArrayList<Pair<Gesture, CancellableContinuation<Gesture?>>>()
     private val waitSqueeze = CopyOnWriteArrayList<CancellableContinuation<Boolean>>()
     private val waitEngineBound = CopyOnWriteArrayList<CancellableContinuation<Boolean>>()
     private val waitEngineEvent =
-        CopyOnWriteArrayList<Pair<Int?, CancellableContinuation<Triple<Int, Int, Int>>>>()
+        CopyOnWriteArrayList<Pair<Int?, CancellableContinuation<Triple<Int, Int, Int>?>>>()
 
     private var lastUnknownLog = 0L
     private var lastImuLog = 0L
@@ -469,8 +469,8 @@ class FocusPenSdk(
         resumeAll(waitInit, 0 to 0)
         resumeAll(waitSqueeze, false)
         resumeAll(waitEngineBound, false)
-        waitGesture.clear()
-        waitEngineEvent.clear()
+        resumeAllGestures()
+        resumeAllEngineEvents()
         link.close()
     }
 
@@ -758,6 +758,20 @@ class FocusPenSdk(
         snapshot.forEach { (want, cont) ->
             if ((want == null || want == type) && cont.isActive) cont.resume(Triple(type, a, b))
         }
+    }
+
+    /** 待機中のジェスチャ待ちをすべて null で完了させる（[close] 用） */
+    private fun resumeAllGestures() {
+        val snapshot = waitGesture.toList()
+        waitGesture.clear()
+        snapshot.forEach { (_, cont) -> if (cont.isActive) cont.resume(null) }
+    }
+
+    /** 待機中のエンジンイベント待ちをすべて null で完了させる（[close] 用） */
+    private fun resumeAllEngineEvents() {
+        val snapshot = waitEngineEvent.toList()
+        waitEngineEvent.clear()
+        snapshot.forEach { (_, cont) -> if (cont.isActive) cont.resume(null) }
     }
 
     /**
