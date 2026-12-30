@@ -746,40 +746,44 @@ class FocusPenSdk(
 
     /** 同じ値で全待機者を完了させる（内部用） */
     private fun <T> resumeAll(list: CopyOnWriteArrayList<CancellableContinuation<T>>, value: T) {
-        val snapshot = list.toList()
-        list.clear()
-        snapshot.forEach { if (it.isActive) it.resume(value) }
+        // clear() だとスナップショット後の追加分まで消してしまうため、1 件ずつ取り除く
+        for (cont in list.toList()) {
+            if (list.remove(cont) && cont.isActive) cont.resume(value)
+        }
     }
 
     /** 該当ジェスチャの待機者を完了させる（squeeze は squeeze 待ちリストも兼ねる） */
     private fun resumeGesture(g: Gesture) {
-        val snapshot = waitGesture.toList()
-        waitGesture.removeAll { it.first == g }
-        snapshot.forEach { (want, cont) -> if (want == g && cont.isActive) cont.resume(g) }
+        for (entry in waitGesture.toList()) {
+            if (entry.first == g && waitGesture.remove(entry) && entry.second.isActive) {
+                entry.second.resume(g)
+            }
+        }
         if (g == Gesture.SQUEEZE) resumeAll(waitSqueeze, true)
     }
 
     /** engine onChange の待機者を完了させる（type=null は任意の type で一致） */
     private fun resumeEngineEvent(type: Int, a: Int, b: Int) {
-        val snapshot = waitEngineEvent.toList()
-        waitEngineEvent.removeAll { it.first == null || it.first == type }
-        snapshot.forEach { (want, cont) ->
-            if ((want == null || want == type) && cont.isActive) cont.resume(Triple(type, a, b))
+        for (entry in waitEngineEvent.toList()) {
+            val (want, cont) = entry
+            if ((want == null || want == type) && waitEngineEvent.remove(entry) && cont.isActive) {
+                cont.resume(Triple(type, a, b))
+            }
         }
     }
 
     /** 待機中のジェスチャ待ちをすべて null で完了させる（[close] 用） */
     private fun resumeAllGestures() {
-        val snapshot = waitGesture.toList()
-        waitGesture.clear()
-        snapshot.forEach { (_, cont) -> if (cont.isActive) cont.resume(null) }
+        for (entry in waitGesture.toList()) {
+            if (waitGesture.remove(entry) && entry.second.isActive) entry.second.resume(null)
+        }
     }
 
     /** 待機中のエンジンイベント待ちをすべて null で完了させる（[close] 用） */
     private fun resumeAllEngineEvents() {
-        val snapshot = waitEngineEvent.toList()
-        waitEngineEvent.clear()
-        snapshot.forEach { (_, cont) -> if (cont.isActive) cont.resume(null) }
+        for (entry in waitEngineEvent.toList()) {
+            if (waitEngineEvent.remove(entry) && entry.second.isActive) entry.second.resume(null)
+        }
     }
 
     /**
