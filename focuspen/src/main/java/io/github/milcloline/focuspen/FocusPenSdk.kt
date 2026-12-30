@@ -437,6 +437,7 @@ class FocusPenSdk(
         try {
             if (!link.connect(address)) {
                 PenLog.e(TAG, "Bluetooth adapter なし")
+                main.post { listener.onPenError(-1, "Bluetooth adapter not available") }
                 return
             }
             PenLog.i(TAG, "Connecting to $address")
