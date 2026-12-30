@@ -184,7 +184,9 @@ class FocusPenSdk(
             userListener.onInitComplete(okCount, total)
         }
         override fun onPenError(status: Int, message: String) {
-            resumeAll(waitConnected, false)   // 接続待ちの失敗を早期に確定させる
+            // 接続待ちの失敗は早期に確定させる。ただし接続済みなら書き込み等の
+            // エラーで接続待ちを巻き込まない
+            if (!link.isReady) resumeAll(waitConnected, false)
             _events.tryEmit(PenEvent.Error(status, message))
             userListener.onPenError(status, message)
         }
