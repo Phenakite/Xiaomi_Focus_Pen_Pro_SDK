@@ -38,6 +38,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # gradle.properties is ignored (host specific). On this x86_64 runner the example
+      # works as-is: AndroidX is enabled and no aapt2 override is needed.
+      - name: Prepare gradle.properties
+        run: cp gradle.properties.example gradle.properties
+
       - name: JVM unit tests
         run: ./gradlew testDebugUnitTest --no-daemon --console=plain
 
