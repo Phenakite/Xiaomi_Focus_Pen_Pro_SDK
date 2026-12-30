@@ -292,6 +292,8 @@ class PenGattLinkTest {
         assertNotNull(error)
         assertEquals(-1, error!!.first)
         assertEquals("writeCharacteristic rejected", error.second)
+        // 書けなかったので ACK 待ち窓は開いたままにしない
+        assertFalse(link.consumeAwaitedAck(byteArrayOf(0xDE.toByte(), 0x00)))
     }
 
     @Test

@@ -155,11 +155,14 @@ internal class PenGattLink(
                     ackWindowUntilNanos = System.nanoTime() +
                         TimeUnit.MILLISECONDS.toNanos(ackEventWindowMs)
                     if (!transport.writeCharacteristic(PenUuids.CHR_FE11, data)) {
+                        // 書けなかったのに ACK 待ち窓を残すと、直後の同バイトの実イベントを ACK と誤認する
+                        ackWindowUntilNanos = 0L
                         delegate.onError(-1, "writeCharacteristic rejected")
                     }
                     // GATT が連続 write を取りこぼさないよう最小限の間隔を空ける
                     Thread.sleep(30)
                 } catch (e: SecurityException) {
+                    ackWindowUntilNanos = 0L
                     setState(State.IDLE)
                     delegate.onError(-1, "writeCharacteristic: ${e.message}")
                 } catch (_: InterruptedException) {
