@@ -798,15 +798,20 @@ class FocusPenSdk(
         unregister: (CancellableContinuation<T>) -> Unit,
     ): T {
         var mine: CancellableContinuation<T>? = null
+        var timeout: Runnable? = null
         try {
             return suspendCancellableCoroutine { cont ->
                 mine = cont
                 if (timeoutMs > 0) {
-                    main.postDelayed({ if (cont.isActive) cont.resume(timeoutValue) }, timeoutMs)
+                    val r = Runnable { if (cont.isActive) cont.resume(timeoutValue) }
+                    timeout = r
+                    main.postDelayed(r, timeoutMs)
                 }
                 register(cont)
             }
         } finally {
+            // 早期完了・キャンセル時は main に残ったタイムアウト予約を取り消す
+            timeout?.let { main.removeCallbacks(it) }
             mine?.let { r -> try { unregister(r) } catch (_: Throwable) {} }
         }
     }
