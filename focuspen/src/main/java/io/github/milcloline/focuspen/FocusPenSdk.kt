@@ -918,6 +918,9 @@ class FocusPenSdk(
                 return false
             }
             PenLog.i(TAG, "startUp: init ${res.first}/${res.second}")
+        } else {
+            // 既に init 済みの接続（ready 済み SDK での startUp）では自動再生フラグを戻す
+            initWasRun = true
         }
         bindEngine()
         if (!awaitEngineBound(remain())) return false
