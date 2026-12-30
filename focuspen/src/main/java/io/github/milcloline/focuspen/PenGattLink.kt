@@ -131,8 +131,12 @@ internal class PenGattLink(
         setState(State.IDLE)
     }
 
-    /** BT OFF など、トランスポートを閉じずに「未接続」として扱う */
+    /** BT OFF など、再接続に備えて「未接続」として扱い GATT クライアントを閉じる */
     fun markDisconnected() {
+        cancelMtuTimeout()
+        subscribeQueue = emptyList()
+        subscribeIdx = 0
+        transport.close()
         setState(State.IDLE)
     }
 
