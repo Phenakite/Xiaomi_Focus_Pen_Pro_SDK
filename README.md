@@ -238,7 +238,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 `.github/workflows/ci.yml` runs the sync check, the unit tests, `assembleDebug`, the AAR build/publish check, the minified release build, lint, `apiCheck` and the sample app build on every push / pull request.
 
 The release build is the R8 check for the AAR: `app/build/outputs/mapping/release/mapping.txt`
-must list `FocusPenSdk` and `IPencilEngineCallback$Stub` without renaming.
+must list `FocusPenSdk` without renaming. The same rules also keep `IPencilEngineCallback$Stub`
+unrenamed, but R8 omits identity mappings from mapping.txt (the class only shows up there once a
+rule is missing and it gets renamed), so verify it in the APK dex instead, for example:
+`dexdump classes*.dex | grep -c IPencilEngineCallback`.
 
 The GATT state machine, subscription order, write serialisation and ACK correlation live in
 `PenGattLink` and are tested on the JVM: `FakeGattTransport` replays measured GATT callbacks and

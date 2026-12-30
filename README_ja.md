@@ -231,7 +231,10 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 `.github/workflows/ci.yml` が push / PR ごとに同期検査・ユニットテスト・`assembleDebug`・AAR のビルド/公開確認・minify 有効の release ビルド・lint・`apiCheck`・サンプルアプリのビルドを実行します。
 
 release ビルドが consumer rules の R8 検証です。`app/build/outputs/mapping/release/mapping.txt` で
-`FocusPenSdk` と `IPencilEngineCallback$Stub` が改名されていないことを確認します。
+`FocusPenSdk` が改名されていないことを確認します。`IPencilEngineCallback$Stub` も同じ rules で
+保持されますが、R8 は改名のないクラス（identity マッピング）を mapping.txt に出力しないため
+（rules を外して改名されたときだけ現れます）、APK の dex 側で確認してください:
+`dexdump classes*.dex | grep -c IPencilEngineCallback`
 
 GATT の状態遷移・購読順・書き込み直列化・ACK 照合は `PenGattLink` にあり、JVM でテストします。
 `FakeGattTransport` が実測の GATT コールバックと fe12 フレーム（`81 02 71 03` のバージョン ACK を含む）を
