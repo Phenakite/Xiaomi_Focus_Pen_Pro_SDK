@@ -392,7 +392,7 @@ class FocusPenSdk(
     private var penVersionHex: String? = null   // init cmd#3 の ACK（バージョン照会）から取得
 
     // PencilEngine
-    private var engineBinder: IBinder? = null
+    @Volatile private var engineBinder: IBinder? = null
     private var engineConn: ServiceConnection? = null
     private var engineCallback: EngineCallback? = null   // GC で切れないよう保持
     /** このインスタンスでサーバ登録 (txn#4) が成功したか（PID 単位で 1 回しか通らない・SDK_SPEC §7-3） */
@@ -855,7 +855,11 @@ class FocusPenSdk(
     suspend fun awaitEngineBound(timeoutMs: Long = 10_000): Boolean {
         // バインドだけでなく、登録 + 機能トグルまで成功していることを条件にする
         if (engineBinder != null && engineReady) return true
-        return awaitT(timeoutMs, false, { waitEngineBound.add(it) }, { waitEngineBound.remove(it) })
+        // 先に登録してから再確認する（確認と登録の間に完了しても取りこぼさない）
+        return awaitT(timeoutMs, false, { cont ->
+            waitEngineBound.add(cont)
+            if (engineBinder != null && engineReady) resumeAll(waitEngineBound, true)
+        }, { waitEngineBound.remove(it) })
     }
 
     /** PencilEngine の onChange を待つ（type 指定可・null なら任意）。戻り値 = (type, a, b) */
