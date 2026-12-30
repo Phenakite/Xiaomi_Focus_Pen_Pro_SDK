@@ -197,6 +197,18 @@ How to build the bundled verification app (`app/`).
   - Platform **android-34** and Build-Tools **34.0.0** (AGP's default 33.0.1 does not work here)
 - Network access on the first build (dependencies come from google / mavenCentral)
 
+> **`gradle.properties` is not tracked** (it is listed in `.gitignore`). Copy the example
+> file to create it, then change the settings for your machine:
+>
+> ```bash
+> cp gradle.properties.example gradle.properties
+> ```
+>
+> It needs `android.useAndroidX=true`. The `android.aapt2FromMavenOverride` setting is
+> host specific: on an x86_64 host you can leave it unset (or point it at
+> `$ANDROID_HOME/build-tools/34.0.0/aapt2`); on an aarch64 host set it to the path of
+> your aapt2 wrapper script (for example `/opt/aapt2`).
+
 ### Commands
 
 ```bash
@@ -337,7 +349,7 @@ A minimal runnable example ships as
 | `missingPermissions(forScan: Boolean = false)` | Missing runtime permissions (`forScan = true` only if you use the BLE-scan fallback) |
 | `close()` | Release the receiver / content observer / write thread / engine (call from `onDestroy`); implements `AutoCloseable` |
 | `connectionState: StateFlow<ConnectionState>` | GATT state (`DISCONNECTED`/`CONNECTING`/`DISCOVERING`/`SUBSCRIBING`/`READY`) |
-| `events: SharedFlow<PenEvent>` | Typed stream of the same events as the callbacks (no subscriber is required) |
+| `events: SharedFlow<PenEvent>` | Typed stream of the same events as the callbacks (replay = 0: events emitted while nobody collects are dropped) |
 | `logLevel` | `NONE`/`ERROR`/`WARN`/`INFO`/`DEBUG` (default `WARN`) |
 | `squeezeSource` | Which path delivers squeeze: `KEY_EVENT` (default; BLE `53` is dropped), `BLE`, or `BOTH` |
 

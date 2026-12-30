@@ -191,6 +191,17 @@ BLE スキャン（`connectAuto()` の④）を使う場合のみ、次を追加
   - Platform **android-34** と Build-Tools **34.0.0**（AGP の既定 33.0.1 はこの環境で動きません）
 - 初回は Maven（google / mavenCentral）から依存を取得するためネットワーク接続
 
+> **`gradle.properties` は追跡対象外です**（`.gitignore` に入っています）。サンプルを
+> コピーして作成し、自分のマシンに合わせて設定を変更してください。
+>
+> ```bash
+> cp gradle.properties.example gradle.properties
+> ```
+>
+> `android.useAndroidX=true` が必要です。`android.aapt2FromMavenOverride` はホスト依存です。
+> x86_64 のホストでは省略できます（または `$ANDROID_HOME/build-tools/34.0.0/aapt2` を指定）。
+> aarch64 のホストでは aapt2 のラッパースクリプトのパス（例: `/opt/aapt2`）を指定してください。
+
 ### コマンド
 
 ```bash
@@ -329,7 +340,7 @@ class MyActivity : Activity() {
 | `missingPermissions(forScan: Boolean = false)` | 欠けている実行時権限（スキャン経路を使う場合のみ `forScan = true`） |
 | `close()` | レシーバ / ContentObserver / 書き込みスレッド / engine を解放（`onDestroy` から呼ぶ）。`AutoCloseable` 実装 |
 | `connectionState: StateFlow<ConnectionState>` | GATT 状態（`DISCONNECTED`/`CONNECTING`/`DISCOVERING`/`SUBSCRIBING`/`READY`） |
-| `events: SharedFlow<PenEvent>` | コールバックと同じ内容の型付きイベント（購読者なしでも可） |
+| `events: SharedFlow<PenEvent>` | コールバックと同じ内容の型付きイベント（replay = 0 のため購読者が居ない間のイベントは破棄される） |
 | `logLevel` | `NONE`/`ERROR`/`WARN`/`INFO`/`DEBUG`（既定 `WARN`） |
 | `squeezeSource` | 押し込みを配信する経路（既定 `KEY_EVENT`。BLE の `53` は捨てる）／`BLE`／`BOTH` |
 

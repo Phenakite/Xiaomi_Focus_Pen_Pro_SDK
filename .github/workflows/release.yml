@@ -32,6 +32,10 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # gradle.properties is ignored (host specific). The x86_64 runner uses the example as-is.
+      - name: Prepare gradle.properties
+        run: cp gradle.properties.example gradle.properties
+
       - name: Publish the AAR to GitHub Packages
         env:
           GITHUB_ACTOR: ${{ github.actor }}

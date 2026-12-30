@@ -184,7 +184,9 @@ class FocusPenSdk(
             userListener.onInitComplete(okCount, total)
         }
         override fun onPenError(status: Int, message: String) {
-            resumeAll(waitConnected, false)   // 接続待ちの失敗を早期に確定させる
+            // 接続待ちの失敗は早期に確定させる。ただし接続済みなら書き込み等の
+            // エラーで接続待ちを巻き込まない
+            if (!link.isReady) resumeAll(waitConnected, false)
             _events.tryEmit(PenEvent.Error(status, message))
             userListener.onPenError(status, message)
         }
@@ -263,11 +265,11 @@ class FocusPenSdk(
     // ---- Coroutine API: 待ち合わせリスト（resume 後はすぐ掃除される） ----
     private val waitConnected = CopyOnWriteArrayList<CancellableContinuation<Boolean>>()
     private val waitInit = CopyOnWriteArrayList<CancellableContinuation<Pair<Int, Int>>>()
-    private val waitGesture = CopyOnWriteArrayList<Pair<Gesture, CancellableContinuation<Gesture>>>()
+    private val waitGesture = CopyOnWriteArrayList<Pair<Gesture, CancellableContinuation<Gesture?>>>()
     private val waitSqueeze = CopyOnWriteArrayList<CancellableContinuation<Boolean>>()
     private val waitEngineBound = CopyOnWriteArrayList<CancellableContinuation<Boolean>>()
     private val waitEngineEvent =
-        CopyOnWriteArrayList<Pair<Int?, CancellableContinuation<Triple<Int, Int, Int>>>>()
+        CopyOnWriteArrayList<Pair<Int?, CancellableContinuation<Triple<Int, Int, Int>?>>>()
 
     private var lastUnknownLog = 0L
     private var lastImuLog = 0L
@@ -290,7 +292,10 @@ class FocusPenSdk(
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
 
     private val _events = MutableSharedFlow<PenEvent>(extraBufferCapacity = 32)
-    /** コールバックと同じ内容を Flow で受ける（購読者なしでも drop されないバッファ付き） */
+    /**
+     * コールバックと同じ内容を Flow で受ける。replay=0 なので、購読者が居ない間に
+     * 発行したイベントは届かない（確認は [connectionState] 等の StateFlow を使う）。
+     */
     val events: SharedFlow<PenEvent> = _events.asSharedFlow()
 
     /**
@@ -326,7 +331,8 @@ class FocusPenSdk(
             override fun onFrame(value: ByteArray, isAck: Boolean) {
                 val b0 = value[0].toInt() and 0xFF
                 // 生フレーム（ACK 含む全て）を観察用に配送（IMU 50Hz では重いので停止可能に）
-                if (emitRawFrames) main.post { listener.onRawFe12Frame(value.copyOf()) }
+                // value は AndroidGattTransport がコールバックごとに copy 済み
+                if (emitRawFrames) main.post { listener.onRawFe12Frame(value) }
                 if (b0 == 0x81 && value.size >= 4) {
                     // バージョン照会（cmd#3 `0100`）の ACK `81-02-71-03`
                     penVersionHex = value.drop(2).joinToString(" ") { "%02X".format(it) }
@@ -380,10 +386,10 @@ class FocusPenSdk(
 
     // ---- 自動リカバリ / エラー通知 ----
     /** Bluetooth OFF→ON 後に自動で再接続し、init 済みなら init も再生する（既定 true） */
-    var autoRecovery: Boolean = true
+    @Volatile var autoRecovery: Boolean = true
     /** ホストが [disconnect] で明示切断したか（BT 復帰時の自動再接続を止めるためのフラグ） */
     @Volatile private var userDisconnected = false
-    private var lastAddress: String? = null
+    @Volatile private var lastAddress: String? = null
     /** init スレッドで更新され、onReady（GATT スレッド）から参照されるため @Volatile */
     @Volatile private var initWasRun = false
     /** 直近の init が全コマンド ACK で完了したか（失敗後の再試行でやり直すため initWasRun と分ける） */
@@ -391,8 +397,17 @@ class FocusPenSdk(
     private var btReceiverRegistered = false
     private var penVersionHex: String? = null   // init cmd#3 の ACK（バージョン照会）から取得
 
+    /** BT ON 後の遅延再接続。disconnect() / close() で取り消せるようフィールドに持つ */
+    private val btReconnectRunnable = Runnable {
+        if (closed || userDisconnected || !autoRecovery) return@Runnable
+        val addr = lastAddress ?: return@Runnable
+        // connect() と同じ条件（IDLE のときだけ張り直す）で再入を防ぐ
+        if (link.state == PenGattLink.State.IDLE) connect(addr)
+        // init 再生は onPenConnected（bridge ready）後に自動で走る
+    }
+
     // PencilEngine
-    private var engineBinder: IBinder? = null
+    @Volatile private var engineBinder: IBinder? = null
     private var engineConn: ServiceConnection? = null
     private var engineCallback: EngineCallback? = null   // GC で切れないよう保持
     /** このインスタンスでサーバ登録 (txn#4) が成功したか（PID 単位で 1 回しか通らない・SDK_SPEC §7-3） */
@@ -409,6 +424,7 @@ class FocusPenSdk(
         // READY だけでなく CONNECTING/DISCOVERING/SUBSCRIBING 中も張り直さない
         // （進行中の接続を disconnect→connect で潰すと遷移が二重に走る）
         if (link.state != PenGattLink.State.IDLE && lastAddress == address) return
+        main.removeCallbacks(btReconnectRunnable)
         closed = false
         // 不正なアドレスを lastAddress に入れると autoRecovery がそれを再試行し続けるため先に検証する
         if (!BluetoothAdapter.checkBluetoothAddress(address)) {
@@ -417,6 +433,7 @@ class FocusPenSdk(
             return
         }
         userDisconnected = false   // 明示的な再接続 → autoRecovery を有効に戻す
+        initOk = false   // 新しい接続では init をやり直す
         // 既存の接続は明示的に切る（close だけだと onPenDisconnected が来ない）
         link.disconnect()
         lastAddress = address
@@ -424,6 +441,7 @@ class FocusPenSdk(
         try {
             if (!link.connect(address)) {
                 PenLog.e(TAG, "Bluetooth adapter なし")
+                main.post { listener.onPenError(-1, "Bluetooth adapter not available") }
                 return
             }
             PenLog.i(TAG, "Connecting to $address")
@@ -446,6 +464,7 @@ class FocusPenSdk(
      */
     fun disconnect() {
         userDisconnected = true
+        main.removeCallbacks(btReconnectRunnable)   // 遅延中の再接続を取り消す
         initOk = false   // 次の startUp() で init をやり直す
         engineUnbind()
         link.disconnect()
@@ -469,8 +488,8 @@ class FocusPenSdk(
         resumeAll(waitInit, 0 to 0)
         resumeAll(waitSqueeze, false)
         resumeAll(waitEngineBound, false)
-        waitGesture.clear()
-        waitEngineEvent.clear()
+        resumeAllGestures()
+        resumeAllEngineEvents()
         link.close()
     }
 
@@ -505,11 +524,8 @@ class FocusPenSdk(
                     val addr = lastAddress ?: return
                     if (link.isReady) return
                     PenLog.i(TAG, "BT ON → 再接続 $addr（1.2秒後）")
-                    main.postDelayed({
-                        // connect() と同じ条件（IDLE のときだけ張り直す）で再入を防ぐ
-                        if (link.state == PenGattLink.State.IDLE) connect(addr)
-                        // init 再生は onPenConnected（bridge ready）後に自動で走る
-                    }, 1200)
+                    main.removeCallbacks(btReconnectRunnable)
+                    main.postDelayed(btReconnectRunnable, 1200)
                 }
                 BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF -> {
                     // READY 以外（CONNECTING/DISCOVERING/SUBSCRIBING）でも IDLE に戻す。
@@ -738,25 +754,43 @@ class FocusPenSdk(
 
     /** 同じ値で全待機者を完了させる（内部用） */
     private fun <T> resumeAll(list: CopyOnWriteArrayList<CancellableContinuation<T>>, value: T) {
-        val snapshot = list.toList()
-        list.clear()
-        snapshot.forEach { if (it.isActive) it.resume(value) }
+        // clear() だとスナップショット後の追加分まで消してしまうため、1 件ずつ取り除く
+        for (cont in list.toList()) {
+            if (list.remove(cont) && cont.isActive) cont.resume(value)
+        }
     }
 
     /** 該当ジェスチャの待機者を完了させる（squeeze は squeeze 待ちリストも兼ねる） */
     private fun resumeGesture(g: Gesture) {
-        val snapshot = waitGesture.toList()
-        waitGesture.removeAll { it.first == g }
-        snapshot.forEach { (want, cont) -> if (want == g && cont.isActive) cont.resume(g) }
+        for (entry in waitGesture.toList()) {
+            if (entry.first == g && waitGesture.remove(entry) && entry.second.isActive) {
+                entry.second.resume(g)
+            }
+        }
         if (g == Gesture.SQUEEZE) resumeAll(waitSqueeze, true)
     }
 
     /** engine onChange の待機者を完了させる（type=null は任意の type で一致） */
     private fun resumeEngineEvent(type: Int, a: Int, b: Int) {
-        val snapshot = waitEngineEvent.toList()
-        waitEngineEvent.removeAll { it.first == null || it.first == type }
-        snapshot.forEach { (want, cont) ->
-            if ((want == null || want == type) && cont.isActive) cont.resume(Triple(type, a, b))
+        for (entry in waitEngineEvent.toList()) {
+            val (want, cont) = entry
+            if ((want == null || want == type) && waitEngineEvent.remove(entry) && cont.isActive) {
+                cont.resume(Triple(type, a, b))
+            }
+        }
+    }
+
+    /** 待機中のジェスチャ待ちをすべて null で完了させる（[close] 用） */
+    private fun resumeAllGestures() {
+        for (entry in waitGesture.toList()) {
+            if (waitGesture.remove(entry) && entry.second.isActive) entry.second.resume(null)
+        }
+    }
+
+    /** 待機中のエンジンイベント待ちをすべて null で完了させる（[close] 用） */
+    private fun resumeAllEngineEvents() {
+        for (entry in waitEngineEvent.toList()) {
+            if (waitEngineEvent.remove(entry) && entry.second.isActive) entry.second.resume(null)
         }
     }
 
@@ -772,15 +806,20 @@ class FocusPenSdk(
         unregister: (CancellableContinuation<T>) -> Unit,
     ): T {
         var mine: CancellableContinuation<T>? = null
+        var timeout: Runnable? = null
         try {
             return suspendCancellableCoroutine { cont ->
                 mine = cont
                 if (timeoutMs > 0) {
-                    main.postDelayed({ if (cont.isActive) cont.resume(timeoutValue) }, timeoutMs)
+                    val r = Runnable { if (cont.isActive) cont.resume(timeoutValue) }
+                    timeout = r
+                    main.postDelayed(r, timeoutMs)
                 }
                 register(cont)
             }
         } finally {
+            // 早期完了・キャンセル時は main に残ったタイムアウト予約を取り消す
+            timeout?.let { main.removeCallbacks(it) }
             mine?.let { r -> try { unregister(r) } catch (_: Throwable) {} }
         }
     }
@@ -841,7 +880,11 @@ class FocusPenSdk(
     suspend fun awaitEngineBound(timeoutMs: Long = 10_000): Boolean {
         // バインドだけでなく、登録 + 機能トグルまで成功していることを条件にする
         if (engineBinder != null && engineReady) return true
-        return awaitT(timeoutMs, false, { waitEngineBound.add(it) }, { waitEngineBound.remove(it) })
+        // 先に登録してから再確認する（確認と登録の間に完了しても取りこぼさない）
+        return awaitT(timeoutMs, false, { cont ->
+            waitEngineBound.add(cont)
+            if (engineBinder != null && engineReady) resumeAll(waitEngineBound, true)
+        }, { waitEngineBound.remove(it) })
     }
 
     /** PencilEngine の onChange を待つ（type 指定可・null なら任意）。戻り値 = (type, a, b) */
@@ -862,6 +905,8 @@ class FocusPenSdk(
         // 旧実装は各工程に timeoutMs を丸ごと渡していたため、最悪 2×timeoutMs+15 秒かかった
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         fun remain(): Long = (deadline - SystemClock.uptimeMillis()).coerceAtLeast(1)
+        // onReady の自動 init 再生とここでの runInit が二重に走らないようにする
+        initWasRun = false
         val dev = connectPen(remain()) ?: return false
         PenLog.i(TAG, "startUp: connected ${dev.address}")
         if (!initOk) {
@@ -873,6 +918,9 @@ class FocusPenSdk(
                 return false
             }
             PenLog.i(TAG, "startUp: init ${res.first}/${res.second}")
+        } else {
+            // 既に init 済みの接続（ready 済み SDK での startUp）では自動再生フラグを戻す
+            initWasRun = true
         }
         bindEngine()
         if (!awaitEngineBound(remain())) return false
