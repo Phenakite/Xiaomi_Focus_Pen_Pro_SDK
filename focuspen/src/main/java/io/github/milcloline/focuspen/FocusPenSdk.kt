@@ -292,7 +292,10 @@ class FocusPenSdk(
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
 
     private val _events = MutableSharedFlow<PenEvent>(extraBufferCapacity = 32)
-    /** コールバックと同じ内容を Flow で受ける（購読者なしでも drop されないバッファ付き） */
+    /**
+     * コールバックと同じ内容を Flow で受ける。replay=0 なので、購読者が居ない間に
+     * 発行したイベントは届かない（確認は [connectionState] 等の StateFlow を使う）。
+     */
     val events: SharedFlow<PenEvent> = _events.asSharedFlow()
 
     /**

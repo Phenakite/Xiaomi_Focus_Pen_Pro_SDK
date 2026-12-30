@@ -337,7 +337,7 @@ A minimal runnable example ships as
 | `missingPermissions(forScan: Boolean = false)` | Missing runtime permissions (`forScan = true` only if you use the BLE-scan fallback) |
 | `close()` | Release the receiver / content observer / write thread / engine (call from `onDestroy`); implements `AutoCloseable` |
 | `connectionState: StateFlow<ConnectionState>` | GATT state (`DISCONNECTED`/`CONNECTING`/`DISCOVERING`/`SUBSCRIBING`/`READY`) |
-| `events: SharedFlow<PenEvent>` | Typed stream of the same events as the callbacks (no subscriber is required) |
+| `events: SharedFlow<PenEvent>` | Typed stream of the same events as the callbacks (replay = 0: events emitted while nobody collects are dropped) |
 | `logLevel` | `NONE`/`ERROR`/`WARN`/`INFO`/`DEBUG` (default `WARN`) |
 | `squeezeSource` | Which path delivers squeeze: `KEY_EVENT` (default; BLE `53` is dropped), `BLE`, or `BOTH` |
 
