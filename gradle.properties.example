@@ -1,0 +1,11 @@
+# Copy this file to gradle.properties and adjust it for your machine:
+#   cp gradle.properties.example gradle.properties
+# gradle.properties is listed in .gitignore, so your local settings stay untracked.
+
+android.useAndroidX=true
+
+# android.aapt2FromMavenOverride is host specific.
+# - x86_64 host: leave it unset (Gradle uses the aapt2 downloaded from Maven).
+#   You can also set it to $ANDROID_HOME/build-tools/34.0.0/aapt2.
+# - aarch64 host: uncomment and set the path of your aapt2 wrapper script.
+#android.aapt2FromMavenOverride=/opt/aapt2
