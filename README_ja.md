@@ -145,12 +145,12 @@ dependencies {
 **B. ローカル Maven / AAR として使う**
 
 ```bash
-./gradlew :focuspen:publishToMavenLocal   # io.github.milcloline:focuspen:1.2.1
+./gradlew :focuspen:publishToMavenLocal   # io.github.milcloline:focuspen:1.2.2
 ```
 
 ```groovy
 repositories { mavenLocal() }
-dependencies { implementation 'io.github.milcloline:focuspen:1.2.1' }
+dependencies { implementation 'io.github.milcloline:focuspen:1.2.2' }
 ```
 
 `focuspen/build/outputs/aar/focuspen-release.aar` を `libs/` に置き
@@ -400,7 +400,7 @@ KeyEvent は `bindEngine()`（TouchFilm）とフォーカスが必要です。�
 ```
 .
 ├── focuspen/                           ← SDK ライブラリモジュール（AAR）
-│   ├── build.gradle                    ← namespace / publishing（io.github.milcloline:focuspen:1.2.1）
+│   ├── build.gradle                    ← namespace / publishing（io.github.milcloline:focuspen:1.2.2）
 │   ├── consumer-rules.pro              ← 利用側アプリに適用される R8 ルール
 │   └── src/
 │       ├── main/

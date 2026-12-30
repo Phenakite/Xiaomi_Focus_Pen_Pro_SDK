@@ -2,8 +2,28 @@
 
 ## Unreleased
 
+## 1.2.2
+
+### Changed
+- `gradle.properties` を追跡対象外にし、代わりに `gradle.properties.example` を追加した。CI / release ワークフローは example からコピーする。aapt2 のパスなどホスト固有の設定がリポジトリに入らなくなり、aarch64 ホスト向けの設定例も example にコメントで記載した。
+- GATT の書き込み・タイマースレッドをデーモン化した。`close()` し忘れてもプロセス終了を妨げない。
+- 接続待ち以外のエラー（READY 中の書き込み失敗など）で `awaitConnected()` の待機者を失敗させないようにした。`onPenError` はリンクが READY でないときだけ接続待ちを早期確定させる。
+- 待機者の完了処理を見直した: `resumeAll` 等がリストから 1 件ずつ取り除く（完了処理中に追加された待機者を潰さない）、`awaitT` のタイムアウト予約を早期完了・キャンセル時に main から取り消す、`close()` が待機中の `awaitGesture()` / `awaitEngineEvent()` を null で完了させる（タイムアウトまで放置しない）。
+- `startUp()` が既に init 済みの接続でも `initWasRun` を false のままにしていたため、BT 復帰時の自動 init 再生が無効になることがあった。接続済みで init 完了なら再生フラグを戻す。
+- `awaitEngineBound()` を「先に登録してから再確認」に変えた。確認と登録の間にバインドが完了しても取りこぼさない。
+- GATT ライフサイクルを強化した: 購読失敗・ペン GATT サービス不存在で `abortConnect()` して IDLE に戻す（同じアドレスへの再接続が可能になる）、切断後に遅れて届いた discover / descriptor コールバックで READY に偽装しない、書き込み失敗（SecurityException 含む）時に ACK 待ち窓を閉じる、`markDisconnected()`（BT OFF）で GATT client を close して枠を解放する。
+- `resolvePen()` がタイムアウト・キャンセルされたとき、自分が開始した BLE スキャンを止める。スキャン自身のタイムアウト（8 秒）まで放置しない。別の解決がその後に開始した新しいスキャンは止めない。
+- `events` SharedFlow の KDoc / README を実態（replay = 0 のため購読者が居ない間のイベントは破棄される）に合わせて修正した。
+- 生 fe12 フレーム配信の余分なコピーをやめた（transport がコールバックごとに copy 済み）。
+- 検証アプリ: グラフ描画をテレメトリのロック外へ出してスナップショットから描画し、RectF も毎フレーム確保せずフィールドを使い回す。ACK 待ちをブロッキング poll に変えて 1 コア占有を解消した。
+
 ### Fixed
+- Bluetooth アダプタなしで `connect()` が失敗したとき `onPenError` を通知していなかった。
+- `close()` 後に遅れて届いた `connectAuto()` の自動発見結果で SDK が勝手に再接続していた（`connect()` が `closed` を解除するため）。閉じた後の解決結果では接続しない。
+- 明示 `disconnect()` が接続待ちの `awaitConnected()` をタイムアウトまで放置していた。切断を待機者へ即座に確定させ、接続中だった場合は `onPenDisconnected` も通知する。
 - `FocusPenService` が SDK 初期化済みでも `START_STICKY` を返していた矛盾を解消し、常に `START_NOT_STICKY` を返すようにした。プロセス終了後は `PenSmokeTest.sdk()` が null のまま再起動され、サービス単体では SDK を復元できないため。
+- 検証アプリ: 再接続前に既存の GATT client を close する（二重化でクライアント枠を消費しない）、fe12 の CCCD 書き込み失敗で READY に偽装しない、ACK キューにはフレームの clone を積む、Shizuku 権限リスナーを `onDestroy` で解除する、フォアグラウンドサービステンプレートで `squeezeSource = BLE` を設定する（背面では KeyEvent が届かない）。
+- R8 検証手順の記述を実態に合わせた。R8 は identity マッピングを mapping.txt に出力しないため、保持された `IPencilEngineCallback$Stub` は APK の dex で確認する。
 
 ## 1.2.1
 
