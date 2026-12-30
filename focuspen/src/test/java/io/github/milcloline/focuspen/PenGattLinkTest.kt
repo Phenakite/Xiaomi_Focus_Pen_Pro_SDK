@@ -167,7 +167,10 @@ class PenGattLinkTest {
         assertEquals(-1, error!!.first)
         assertEquals("pen GATT service not found (fe10/fe11/fe12)", error.second)
         assertFalse(link.isReady)
-        assertEquals(PenGattLink.State.DISCOVERING, link.state)
+        // エラー後は IDLE に戻り、同じアドレスへ再接続できる
+        assertEquals(PenGattLink.State.IDLE, link.state)
+        assertTrue(link.connect(ADDR))
+        assertEquals(PenGattLink.State.CONNECTING, link.state)
     }
 
     @Test
@@ -199,7 +202,22 @@ class PenGattLinkTest {
         assertEquals(-1, error!!.first)
         assertEquals("notify subscribe rejected (${PenUuids.CHR_FE12})", error.second)
         assertFalse(link.isReady)
-        assertEquals(PenGattLink.State.SUBSCRIBING, link.state)
+        assertEquals(PenGattLink.State.IDLE, link.state)
+    }
+
+    @Test
+    fun `late descriptor callback after disconnect does not become ready`() {
+        assertTrue(link.connect(ADDR))
+        fake.connected()
+        fake.mtuChanged()
+        fake.discovered()
+        link.disconnect()
+
+        // 切断後に遅れて届いた descriptor 書き込み完了で READY にしない
+        fake.descriptorWritten(PenUuids.CHR_FE12)
+        assertEquals(PenGattLink.State.IDLE, link.state)
+        assertFalse(link.isReady)
+        assertTrue(recorder.events.isEmpty())
     }
 
     @Test

@@ -106,10 +106,20 @@ internal class PenGattLink(
     }
 
     fun disconnect() {
+        cancelMtuTimeout()
         transport.disconnect()
         setState(State.IDLE)
         subscribeQueue = emptyList()
         subscribeIdx = 0
+    }
+
+    /** 接続途中のエラーで IDLE に戻し、GATT を閉じて再接続可能にする */
+    private fun abortConnect() {
+        cancelMtuTimeout()
+        subscribeQueue = emptyList()
+        subscribeIdx = 0
+        transport.disconnect()
+        setState(State.IDLE)
     }
 
     /** このリンクのリソースを解放する（再接続は [connect] で可能） */
@@ -239,6 +249,8 @@ internal class PenGattLink(
 
     override fun onConnected() {
         discoverRequested.set(false)   // 接続ごとに discover は 1 回だけ
+        subscribeQueue = emptyList()
+        subscribeIdx = 0
         setState(State.DISCOVERING)
         // MTU はベストエフォート。要求が受け付けられない場合は即 discover へ進む
         val requested = try { transport.requestMtu(517) } catch (_: SecurityException) { false }
@@ -270,13 +282,17 @@ internal class PenGattLink(
     }
 
     override fun onServicesDiscovered(status: Int, services: PenGattServices) {
+        // 切断後に遅れて届いたコールバックで状態を作り直さない
+        if (state != State.DISCOVERING) return
         if (status != 0) {
             delegate.onError(status, "discoverServices status=$status")
+            abortConnect()
             return
         }
         if (!services.hasCommand || !services.hasEvents) {
             // サービスが見つからないまま「接続済み」にすると無言で死ぬ
             delegate.onError(-1, "pen GATT service not found (fe10/fe11/fe12)")
+            abortConnect()
             return
         }
         subscribeQueue = if (services.hasBattery) {
@@ -290,9 +306,12 @@ internal class PenGattLink(
     }
 
     override fun onDescriptorWrite(uuid: UUID, status: Int) {
+        // 購読中以外（切断後・購読完了後）に届いた遅延コールバックは無視する
+        if (state != State.SUBSCRIBING) return
         if (status != 0) {
             // 購読失敗を「接続済み」として扱わない（notify が来ないまま READY になるのを防ぐ）
             delegate.onError(status, "notify subscribe failed ($uuid)")
+            abortConnect()
             return
         }
         subscribeNext(subscribeIdx + 1)
@@ -314,6 +333,8 @@ internal class PenGattLink(
     }
 
     private fun subscribeNext(idx: Int) {
+        // disconnect() が購読キューを消した後に遅延コールバックが来ても READY にしない
+        if (state != State.SUBSCRIBING) return
         if (idx >= subscribeQueue.size) {
             subscribeIdx = idx
             setState(State.READY)
@@ -331,6 +352,7 @@ internal class PenGattLink(
                 // 電池（CHR_BAT）は任意の購読なので従来どおり読み飛ばす。
                 if (uuid == PenUuids.CHR_FE12) {
                     delegate.onError(-1, "notify subscribe rejected ($uuid)")
+                    abortConnect()
                     return
                 }
                 subscribeNext(idx + 1)
@@ -338,6 +360,7 @@ internal class PenGattLink(
         } catch (e: SecurityException) {
             // 握り潰すと購読が途中で止まり、awaitConnected がタイムアウトまで待つだけになる
             delegate.onError(-1, "notify subscribe: ${e.message}")
+            abortConnect()
         }
     }
 }
