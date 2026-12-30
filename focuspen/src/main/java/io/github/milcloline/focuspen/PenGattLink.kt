@@ -91,8 +91,13 @@ internal class PenGattLink(
      */
     private val discoverRequested = AtomicBoolean(false)
 
-    private fun newWriteExec() = Executors.newSingleThreadExecutor { r -> Thread(r, "pen-write") }
-    private fun newTimer() = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "pen-timer") }
+    // デーモンスレッドにして、close() を忘れてもプロセス終了を妨げないようにする
+    private fun newWriteExec() = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "pen-write").apply { isDaemon = true }
+    }
+    private fun newTimer() = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "pen-timer").apply { isDaemon = true }
+    }
 
     /** @return false = Bluetooth アダプタが無い。close() 後の再接続では実行キューも作り直す */
     fun connect(address: String): Boolean {
