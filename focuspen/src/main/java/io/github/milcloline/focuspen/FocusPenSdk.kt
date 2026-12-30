@@ -331,7 +331,8 @@ class FocusPenSdk(
             override fun onFrame(value: ByteArray, isAck: Boolean) {
                 val b0 = value[0].toInt() and 0xFF
                 // 生フレーム（ACK 含む全て）を観察用に配送（IMU 50Hz では重いので停止可能に）
-                if (emitRawFrames) main.post { listener.onRawFe12Frame(value.copyOf()) }
+                // value は AndroidGattTransport がコールバックごとに copy 済み
+                if (emitRawFrames) main.post { listener.onRawFe12Frame(value) }
                 if (b0 == 0x81 && value.size >= 4) {
                     // バージョン照会（cmd#3 `0100`）の ACK `81-02-71-03`
                     penVersionHex = value.drop(2).joinToString(" ") { "%02X".format(it) }
