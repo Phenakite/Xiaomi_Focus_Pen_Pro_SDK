@@ -380,16 +380,25 @@ class FocusPenSdk(
 
     // ---- 自動リカバリ / エラー通知 ----
     /** Bluetooth OFF→ON 後に自動で再接続し、init 済みなら init も再生する（既定 true） */
-    var autoRecovery: Boolean = true
+    @Volatile var autoRecovery: Boolean = true
     /** ホストが [disconnect] で明示切断したか（BT 復帰時の自動再接続を止めるためのフラグ） */
     @Volatile private var userDisconnected = false
-    private var lastAddress: String? = null
+    @Volatile private var lastAddress: String? = null
     /** init スレッドで更新され、onReady（GATT スレッド）から参照されるため @Volatile */
     @Volatile private var initWasRun = false
     /** 直近の init が全コマンド ACK で完了したか（失敗後の再試行でやり直すため initWasRun と分ける） */
     @Volatile private var initOk = false
     private var btReceiverRegistered = false
     private var penVersionHex: String? = null   // init cmd#3 の ACK（バージョン照会）から取得
+
+    /** BT ON 後の遅延再接続。disconnect() / close() で取り消せるようフィールドに持つ */
+    private val btReconnectRunnable = Runnable {
+        if (closed || userDisconnected || !autoRecovery) return@Runnable
+        val addr = lastAddress ?: return@Runnable
+        // connect() と同じ条件（IDLE のときだけ張り直す）で再入を防ぐ
+        if (link.state == PenGattLink.State.IDLE) connect(addr)
+        // init 再生は onPenConnected（bridge ready）後に自動で走る
+    }
 
     // PencilEngine
     @Volatile private var engineBinder: IBinder? = null
@@ -409,6 +418,7 @@ class FocusPenSdk(
         // READY だけでなく CONNECTING/DISCOVERING/SUBSCRIBING 中も張り直さない
         // （進行中の接続を disconnect→connect で潰すと遷移が二重に走る）
         if (link.state != PenGattLink.State.IDLE && lastAddress == address) return
+        main.removeCallbacks(btReconnectRunnable)
         closed = false
         // 不正なアドレスを lastAddress に入れると autoRecovery がそれを再試行し続けるため先に検証する
         if (!BluetoothAdapter.checkBluetoothAddress(address)) {
@@ -446,6 +456,7 @@ class FocusPenSdk(
      */
     fun disconnect() {
         userDisconnected = true
+        main.removeCallbacks(btReconnectRunnable)   // 遅延中の再接続を取り消す
         initOk = false   // 次の startUp() で init をやり直す
         engineUnbind()
         link.disconnect()
@@ -505,11 +516,8 @@ class FocusPenSdk(
                     val addr = lastAddress ?: return
                     if (link.isReady) return
                     PenLog.i(TAG, "BT ON → 再接続 $addr（1.2秒後）")
-                    main.postDelayed({
-                        // connect() と同じ条件（IDLE のときだけ張り直す）で再入を防ぐ
-                        if (link.state == PenGattLink.State.IDLE) connect(addr)
-                        // init 再生は onPenConnected（bridge ready）後に自動で走る
-                    }, 1200)
+                    main.removeCallbacks(btReconnectRunnable)
+                    main.postDelayed(btReconnectRunnable, 1200)
                 }
                 BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_TURNING_OFF -> {
                     // READY 以外（CONNECTING/DISCOVERING/SUBSCRIBING）でも IDLE に戻す。
