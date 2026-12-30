@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.util.Log
+import io.github.milcloline.focuspen.SqueezeSource
 
 /**
  * フォアグラウンドサービスのテンプレート（FocusPenSdk 併用）。
@@ -52,6 +53,8 @@ class FocusPenService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // 背面では KeyEvent（TouchFilm）が届かないため、BLE の fe12 `53` で押し込みを受ける
+        sdk.squeezeSource = SqueezeSource.BLE
         Log.i(TAG, "service running: ble=${sdk.isBleConnected()} " +
                 "double_tap=ID${sdk.gestureAssignments().first} pinch=ID${sdk.gestureAssignments().second}")
 
