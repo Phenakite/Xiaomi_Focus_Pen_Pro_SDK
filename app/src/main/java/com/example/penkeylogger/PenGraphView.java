@@ -20,6 +20,9 @@ import java.util.Locale;
 /**
  * 受信データの時系列変化を複数パネルの曲線として描画するビュー。
  * データは {@link PenTelemetry} に集約され、すべての受信サンプルを反映する。
+ *
+ * 描画中はテレメトリのロックを保持しない。ロック内では表示に必要な範囲だけを
+ * 再利用バッファへコピーし、線・文字の描画はロック外で行う。
  */
 public class PenGraphView extends View {
 
@@ -45,9 +48,60 @@ public class PenGraphView extends View {
     private final Paint eventPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final Path path = new Path();
-    private final ArrayList<PenTelemetry.Event> tmpEvents = new ArrayList<>();
     private final float density;
     private final float scaledDensity;
+
+    /** ロック内で作るスナップショット（描画はこの内容だけを見る） */
+    private final ArrayList<PanelSnap> panelSnaps = new ArrayList<>();
+
+    private static final class SeriesSnap {
+        String label = "";
+        int color;
+        boolean step;
+        long[] times = new long[64];
+        double[] values = new double[64];
+        int size;
+        boolean hasValue;
+        double lastValue;
+
+        /** 時間窓内のサンプルと、線をつなぐための直前 1 サンプルをコピーする */
+        void copyFrom(PenTelemetry.Series s, long start) {
+            label = s.label;
+            color = s.color;
+            step = s.step;
+            hasValue = s.hasValue;
+            lastValue = s.lastValue;
+
+            int cap = s.times.length;
+            int oldest = s.oldestIndex();
+            int first = 0;
+            while (first < s.size) {
+                int id = (oldest + first) % cap;
+                if (s.times[id] >= start) break;
+                first++;
+            }
+            int from = Math.max(0, first - 1);
+            int count = s.size - from;
+            if (times.length < count) {
+                int capNew = Math.max(count, times.length * 2);
+                times = new long[capNew];
+                values = new double[capNew];
+            }
+            for (int k = 0; k < count; k++) {
+                int id = (oldest + from + k) % cap;
+                times[k] = s.times[id];
+                values[k] = s.values[id];
+            }
+            size = count;
+        }
+    }
+
+    private static final class PanelSnap {
+        String key = "";
+        String title = "";
+        final ArrayList<SeriesSnap> series = new ArrayList<>();
+        final ArrayList<PenTelemetry.Event> events = new ArrayList<>();
+    }
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private volatile boolean refreshPending = false;
@@ -150,25 +204,52 @@ public class PenGraphView extends View {
         canvas.drawColor(BG_COLOR);
 
         PenTelemetry store = PenTelemetry.get();
+        long now = SystemClock.uptimeMillis();
+        long start = now - PenTelemetry.WINDOW_MS;
+
+        // データのコピーだけロック内で行う（描画中は書き込みを止めない）
         synchronized (store.lock) {
             int count = store.panels.size();
             if (count == 0) return;
-
-            float pad = dp(3);
-            float panelH = (getHeight() - pad * (count + 1)) / (float) count;
-            if (panelH <= 0) return;
-
-            long now = SystemClock.uptimeMillis();
-            float y = pad;
-            for (PenTelemetry.Panel p : store.panels.values()) {
-                RectF rect = new RectF(pad, y, getWidth() - pad, y + panelH);
-                drawPanel(canvas, p, rect, now);
-                y += panelH + pad;
+            while (panelSnaps.size() < count) panelSnaps.add(new PanelSnap());
+            if (panelSnaps.size() > count) {
+                panelSnaps.subList(count, panelSnaps.size()).clear();
             }
+            int pi = 0;
+            for (PenTelemetry.Panel p : store.panels.values()) {
+                PanelSnap ps = panelSnaps.get(pi++);
+                ps.key = p.key;
+                ps.title = p.title;
+                while (ps.series.size() < p.series.size()) ps.series.add(new SeriesSnap());
+                if (ps.series.size() > p.series.size()) {
+                    ps.series.subList(p.series.size(), ps.series.size()).clear();
+                }
+                for (int si = 0; si < p.series.size(); si++) {
+                    ps.series.get(si).copyFrom(p.series.get(si), start);
+                }
+                ps.events.clear();
+                if ("events".equals(p.key)) {
+                    for (PenTelemetry.Event e : p.events) {
+                        if (e.time >= start) ps.events.add(e);
+                    }
+                }
+            }
+        }
+
+        int count = panelSnaps.size();
+        float pad = dp(3);
+        float panelH = (getHeight() - pad * (count + 1)) / (float) count;
+        if (panelH <= 0) return;
+
+        float y = pad;
+        for (PanelSnap p : panelSnaps) {
+            RectF rect = new RectF(pad, y, getWidth() - pad, y + panelH);
+            drawPanel(canvas, p, rect, start);
+            y += panelH + pad;
         }
     }
 
-    private void drawPanel(Canvas canvas, PenTelemetry.Panel p, RectF rect, long now) {
+    private void drawPanel(Canvas canvas, PanelSnap p, RectF rect, long start) {
         float radius = dp(5);
         canvas.drawRoundRect(rect, radius, radius, panelPaint);
         canvas.drawRoundRect(rect, radius, radius, borderPaint);
@@ -182,7 +263,7 @@ public class PenGraphView extends View {
         float contentTop = titleBaseline + titlePaint.descent() + dp(2);
 
         if ("events".equals(p.key)) {
-            drawEventsPanel(canvas, p, rect, contentTop, padX, padY, now);
+            drawEventsPanel(canvas, p, rect, contentTop, padX, padY, start);
             return;
         }
 
@@ -190,7 +271,7 @@ public class PenGraphView extends View {
         float rowH = legendPaint.getTextSize() + dp(1.5f);
         float x = rect.left + padX;
         float rowTop = contentTop;
-        for (PenTelemetry.Series s : p.series) {
+        for (SeriesSnap s : p.series) {
             String txt = s.label + ":" + (s.hasValue ? fmt(s.lastValue) : "--");
             float w = legendPaint.measureText(txt) + dp(7);
             if (x + w > rect.right - padX && x > rect.left + padX) {
@@ -210,20 +291,14 @@ public class PenGraphView extends View {
                 rect.right - padX, rect.bottom - padY);
         if (graph.height() < dp(6) || graph.width() < dp(10)) return;
 
-        long start = now - PenTelemetry.WINDOW_MS;
-
         // 可視範囲の値域を求める
         double vmin = Double.POSITIVE_INFINITY;
         double vmax = Double.NEGATIVE_INFINITY;
         boolean any = false;
-        for (PenTelemetry.Series s : p.series) {
-            int cap = s.times.length;
-            int idx = s.oldestIndex();
+        for (SeriesSnap s : p.series) {
             for (int k = 0; k < s.size; k++) {
-                int id = (idx + k) % cap;
-                long t = s.times[id];
-                if (t < start) continue;
-                double v = s.values[id];
+                if (s.times[k] < start) continue;
+                double v = s.values[k];
                 if (v < vmin) vmin = v;
                 if (v > vmax) vmax = v;
                 any = true;
@@ -263,7 +338,7 @@ public class PenGraphView extends View {
         // 曲線
         canvas.save();
         canvas.clipRect(graph);
-        for (PenTelemetry.Series s : p.series) {
+        for (SeriesSnap s : p.series) {
             if (s.size == 0) continue;
             path.reset();
             boolean havePoint = false;
@@ -272,12 +347,9 @@ public class PenGraphView extends View {
             float lastX = 0, lastY = 0;
             int visible = 0;
 
-            int cap = s.times.length;
-            int idx = s.oldestIndex();
             for (int k = 0; k < s.size; k++) {
-                int id = (idx + k) % cap;
-                long t = s.times[id];
-                double v = s.values[id];
+                long t = s.times[k];
+                double v = s.values[k];
                 // 時間窓より前の最後のサンプルは線を左端までつなぐためだけに使う
                 if (t < start) {
                     prevX = mapX(t, start, graph);
@@ -336,18 +408,12 @@ public class PenGraphView extends View {
                 graph.bottom - dp(1), axisPaint);
     }
 
-    private void drawEventsPanel(Canvas canvas, PenTelemetry.Panel p, RectF rect,
-                                 float contentTop, float padX, float padY, long now) {
+    private void drawEventsPanel(Canvas canvas, PanelSnap p, RectF rect,
+                                 float contentTop, float padX, float padY, long start) {
         RectF graph = new RectF(rect.left + padX, contentTop + dp(1),
                 rect.right - padX, rect.bottom - padY);
         if (graph.height() < dp(6) || graph.width() < dp(10)) return;
-
-        long start = now - PenTelemetry.WINDOW_MS;
-        tmpEvents.clear();
-        for (PenTelemetry.Event e : p.events) {
-            if (e.time >= start) tmpEvents.add(e);
-        }
-        if (tmpEvents.isEmpty()) {
+        if (p.events.isEmpty()) {
             canvas.drawText("no events", graph.centerX(), graph.centerY()
                     - (emptyPaint.ascent() + emptyPaint.descent()) / 2f, emptyPaint);
             return;
@@ -358,9 +424,9 @@ public class PenGraphView extends View {
         canvas.save();
         canvas.clipRect(graph);
         legendPaint.setTextAlign(Paint.Align.LEFT);
-        int total = tmpEvents.size();
+        int total = p.events.size();
         for (int i = 0; i < total; i++) {
-            PenTelemetry.Event e = tmpEvents.get(i);
+            PenTelemetry.Event e = p.events.get(i);
             float x = mapX(e.time, start, graph);
             eventPaint.setColor(e.color);
             canvas.drawLine(x, graph.top, x, graph.bottom, eventPaint);
