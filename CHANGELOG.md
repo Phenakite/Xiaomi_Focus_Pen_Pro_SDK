@@ -6,6 +6,7 @@
 
 ### Changed
 - `gradle.properties` を追跡対象外にし、代わりに `gradle.properties.example` を追加した。CI / release ワークフローは example からコピーする。aapt2 のパスなどホスト固有の設定がリポジトリに入らなくなり、aarch64 ホスト向けの設定例も example にコメントで記載した。
+- GitHub Packages の公開先をワークフロー実行リポジトリ（`GITHUB_REPOSITORY`）に追従させた。従来は上流リポジトリ（milcloline）に決め打ちのため、フォークからは `GITHUB_TOKEN` がスコープされず公開が 404 で失敗していた。ローカルビルドでは従来どおり上流を既定にする。
 - GATT の書き込み・タイマースレッドをデーモン化した。`close()` し忘れてもプロセス終了を妨げない。
 - 接続待ち以外のエラー（READY 中の書き込み失敗など）で `awaitConnected()` の待機者を失敗させないようにした。`onPenError` はリンクが READY でないときだけ接続待ちを早期確定させる。
 - 待機者の完了処理を見直した: `resumeAll` 等がリストから 1 件ずつ取り除く（完了処理中に追加された待機者を潰さない）、`awaitT` のタイムアウト予約を早期完了・キャンセル時に main から取り消す、`close()` が待機中の `awaitGesture()` / `awaitEngineEvent()` を null で完了させる（タイムアウトまで放置しない）。

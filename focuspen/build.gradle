@@ -76,7 +76,11 @@ publishing {
         if (System.getenv('GITHUB_ACTOR') && System.getenv('GITHUB_TOKEN')) {
             maven {
                 name = 'GitHubPackages'
-                url = uri('https://maven.pkg.github.com/milcloline/Xiaomi_Focus_Pen_Pro_SDK')
+                // ワークフローが動いているリポジトリへ公開する。GITHUB_TOKEN は自リポジトリに
+                // しかスコープされないため、決め打ちだとフォークからの公開が 404 になる。
+                // ローカル（GITHUB_REPOSITORY なし）では上流の milcloline を既定にする
+                url = uri("https://maven.pkg.github.com/" +
+                    (System.getenv('GITHUB_REPOSITORY') ?: 'milcloline/Xiaomi_Focus_Pen_Pro_SDK'))
                 credentials {
                     username = System.getenv('GITHUB_ACTOR')
                     password = System.getenv('GITHUB_TOKEN')
