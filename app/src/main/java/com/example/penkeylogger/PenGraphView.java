@@ -23,6 +23,7 @@ import java.util.Locale;
  *
  * 描画中はテレメトリのロックを保持しない。ロック内では表示に必要な範囲だけを
  * 再利用バッファへコピーし、線・文字の描画はロック外で行う。
+ * RectF も毎フレーム確保せずフィールドを使い回す（onDraw スレッドだけが触る）。
  */
 public class PenGraphView extends View {
 
@@ -48,6 +49,9 @@ public class PenGraphView extends View {
     private final Paint eventPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final Path path = new Path();
+    /** 毎フレームの RectF 確保を避けるための使い回しバッファ（onDraw スレッドだけが触る） */
+    private final RectF tmpPanelRect = new RectF();
+    private final RectF tmpGraphRect = new RectF();
     private final float density;
     private final float scaledDensity;
 
@@ -241,10 +245,11 @@ public class PenGraphView extends View {
         float panelH = (getHeight() - pad * (count + 1)) / (float) count;
         if (panelH <= 0) return;
 
+        float right = getWidth() - pad;
         float y = pad;
         for (PanelSnap p : panelSnaps) {
-            RectF rect = new RectF(pad, y, getWidth() - pad, y + panelH);
-            drawPanel(canvas, p, rect, start);
+            tmpPanelRect.set(pad, y, right, y + panelH);
+            drawPanel(canvas, p, tmpPanelRect, start);
             y += panelH + pad;
         }
     }
@@ -287,8 +292,8 @@ public class PenGraphView extends View {
         }
         float graphTop = rowTop + rowH + dp(1);
 
-        RectF graph = new RectF(rect.left + padX, graphTop,
-                rect.right - padX, rect.bottom - padY);
+        RectF graph = tmpGraphRect;
+        graph.set(rect.left + padX, graphTop, rect.right - padX, rect.bottom - padY);
         if (graph.height() < dp(6) || graph.width() < dp(10)) return;
 
         // 可視範囲の値域を求める
@@ -410,7 +415,8 @@ public class PenGraphView extends View {
 
     private void drawEventsPanel(Canvas canvas, PanelSnap p, RectF rect,
                                  float contentTop, float padX, float padY, long start) {
-        RectF graph = new RectF(rect.left + padX, contentTop + dp(1),
+        RectF graph = tmpGraphRect;
+        graph.set(rect.left + padX, contentTop + dp(1),
                 rect.right - padX, rect.bottom - padY);
         if (graph.height() < dp(6) || graph.width() < dp(10)) return;
         if (p.events.isEmpty()) {
