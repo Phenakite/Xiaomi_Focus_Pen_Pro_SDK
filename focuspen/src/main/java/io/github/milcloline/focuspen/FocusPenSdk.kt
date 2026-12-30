@@ -461,13 +461,21 @@ class FocusPenSdk(
      *
      * ★明示切断後は [autoRecovery] による再接続を行わない。再開は [connect]。
      *   （[close] もこのメソッドを呼ぶため、close 後の BT 復帰で勝手に繋がることもない）
+     *
+     * 接続中だった場合は [Listener.onPenDisconnected] を通知し、待機中の
+     * [awaitConnected] は false で確定する。link.disconnect() は onDisconnected を
+     * 配送しない（GATT client を close するだけで、切断コールバックの配送は
+     * 保証されない）ため、ここで明示的に行う。
      */
     fun disconnect() {
         userDisconnected = true
         main.removeCallbacks(btReconnectRunnable)   // 遅延中の再接続を取り消す
         initOk = false   // 次の startUp() で init をやり直す
         engineUnbind()
+        val wasActive = link.state != PenGattLink.State.IDLE
         link.disconnect()
+        resumeAll(waitConnected, false)
+        if (wasActive) main.post { listener.onPenDisconnected() }
     }
 
     /**
@@ -825,10 +833,20 @@ class FocusPenSdk(
     }
 
     /** [connectAuto] の suspend 版: ペンを自動発見する（見つからなければ null） */
-    suspend fun resolvePen(timeoutMs: Long = 12_000): BluetoothDevice? =
-        awaitT<BluetoothDevice?>(timeoutMs, null, { cont ->
+    suspend fun resolvePen(timeoutMs: Long = 12_000): BluetoothDevice? {
+        // ④まで進んで開始された BLE スキャンを覚えておき、タイムアウト・キャンセル時に止める。
+        // 止めないとスキャン自身のタイムアウト（8秒）までスキャンが続いて電池を消耗する
+        var scan: ScanCallback? = null
+        return awaitT<BluetoothDevice?>(timeoutMs, null, { cont ->
             resolvePenAddress { dev, _ -> if (cont.isActive) cont.resume(dev) }
-        }, {})
+            scan = scanCb   // ①〜③で解決された場合は null（スキャンは開始されていない）
+        }, {
+            // 別の解決（connectAuto など）がその後に新しいスキャンを始めていたら
+            // （scanCb が差し替わっていたら）そちらは止めない
+            val mine = scan
+            if (mine != null && scanCb === mine) cancelPenScan()
+        })
+    }
 
     /** 自動発見 → 接続 → GATT 確立まで待つ。成功時はデバイス、失敗時は null */
     suspend fun connectPen(timeoutMs: Long = 20_000): BluetoothDevice? {
@@ -953,7 +971,10 @@ class FocusPenSdk(
     @JvmOverloads
     fun connectAuto(onResult: ((BluetoothDevice?, String) -> Unit)? = null) {
         resolvePenAddress { dev, how ->
-            if (dev != null) connect(dev.address)
+            // resolvePenAddress は最大 8 秒の BLE スキャンを伴うため、close() 後に
+            // 結果が遅れて届くことがある。そのまま connect() すると closed を解除して
+            // 勝手に再接続してしまうので、閉じられた後は接続しない
+            if (dev != null && !closed) connect(dev.address)
             onResult?.let { cb -> main.post { cb(dev, how) } }
         }
     }
@@ -1052,8 +1073,10 @@ class FocusPenSdk(
             false
         }
 
-    private var scanCb: ScanCallback? = null
-    private var scanScanner: android.bluetooth.le.BluetoothLeScanner? = null
+    // スキャンの開始（resolvePenAddress の呼び出しスレッド）と停止（awaitT の後始末・main）
+    // が別スレッドで行われ得るため @Volatile
+    @Volatile private var scanCb: ScanCallback? = null
+    @Volatile private var scanScanner: android.bluetooth.le.BluetoothLeScanner? = null
 
     /** BLE スキャン。timeoutMs 内に見つからなければ null で返す */
     @SuppressLint("MissingPermission")   // 実行時に BLUETOOTH_SCAN / 位置情報を確認してから開始する
