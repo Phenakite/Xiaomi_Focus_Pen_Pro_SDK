@@ -94,6 +94,16 @@ public class XiaomiFocusPenBridge {
             return;
         }
         try {
+            // 既存の接続を残すと GATT クライアントが二重になり枠を消費する
+            BluetoothGatt old = gatt;
+            gatt = null;
+            cmdChar = null;
+            notifyQueue.clear();
+            notifyIndex = 0;
+            connected = false;
+            if (old != null) {
+                try { old.disconnect(); old.close(); } catch (Exception ignored) {}
+            }
             BluetoothDevice dev = adapter.getRemoteDevice(address);
             gatt = dev.connectGatt(ctx, true, gattCb, BluetoothDevice.TRANSPORT_LE);
             Log.i(TAG, "Connecting to " + address);
@@ -335,6 +345,15 @@ public class XiaomiFocusPenBridge {
 
         @Override
         public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor d, int status) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                Log.w(TAG, "CCCD write failed status=" + status + " uuid=" + d.getUuid());
+                // fe12（先頭の購読）に失敗したら notify は来ないので READY にしない
+                if (notifyIndex == 0) {
+                    connected = false;
+                    post(() -> listener.onPenDisconnected());
+                    return;
+                }
+            }
             notifyIndex++;
             processNextNotify();
         }
