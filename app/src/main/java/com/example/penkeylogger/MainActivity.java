@@ -52,6 +52,22 @@ public class MainActivity extends Activity
     private rikka.shizuku.Shizuku.UserServiceArgs userServiceArgs;
     private ServiceConnection userServiceConn;
 
+    // onDestroy で登録解除するためフィールドに保持する（無名ラムダのままだと解除できない）
+    private final rikka.shizuku.Shizuku.OnRequestPermissionResultListener shizukuPermissionListener =
+        (requestCode, grantResult) -> {
+            if (requestCode != REQ_SHIZUKU) return;
+            // コールバックは Shizuku のバインダースレッドで来ることがあるので
+            // バインド系の処理は UI スレッドへ回す
+            runOnUiThread(() -> {
+                if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                    log("✅ Shizuku 権限が許可されました");
+                    bindPencilEngine();
+                } else {
+                    log("❌ Shizuku 権限が拒否されました");
+                }
+            });
+        };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -203,20 +219,7 @@ public class MainActivity extends Activity
 
         // Shizuku の権限リクエスト結果を受け取り、許可されたら自動でバインドし直す
         try {
-            rikka.shizuku.Shizuku.addRequestPermissionResultListener(
-                (requestCode, grantResult) -> {
-                    if (requestCode != REQ_SHIZUKU) return;
-                    // コールバックは Shizuku のバインダースレッドで来ることがあるので
-                    // バインド系の処理は UI スレッドへ回す
-                    runOnUiThread(() -> {
-                        if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                            log("✅ Shizuku 権限が許可されました");
-                            bindPencilEngine();
-                        } else {
-                            log("❌ Shizuku 権限が拒否されました");
-                        }
-                    });
-                });
+            rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuPermissionListener);
         } catch (Throwable t) {
             // Shizuku 未導入でもアプリ起動自体は止めない
             Log.w(TAG, "Shizuku listener 登録失敗: " + t);
@@ -270,6 +273,9 @@ public class MainActivity extends Activity
             userServiceArgs = null;
             userService = null;
         }
+        try {
+            rikka.shizuku.Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener);
+        } catch (Throwable ignored) {}
         if (pen != null) pen.disconnect();
         PenSmokeTest.setSink(null);
         super.onDestroy();
@@ -330,7 +336,7 @@ public class MainActivity extends Activity
     /**
      * Android 12 (S) 未満には BLUETOOTH_CONNECT 権限は存在せず、
      * checkSelfPermission() は常に DENIED を返す。そのまま条件にすると
-     * Android 11 以下で「接続」ボタンが永远に押せなくなる。
+     * Android 11 以下で「接続」ボタンが永久に押せなくなる。
      */
     private boolean hasBtConnectPermission() {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
