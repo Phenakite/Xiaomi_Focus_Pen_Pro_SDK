@@ -427,6 +427,7 @@ class FocusPenSdk(
             return
         }
         userDisconnected = false   // 明示的な再接続 → autoRecovery を有効に戻す
+        initOk = false   // 新しい接続では init をやり直す
         // 既存の接続は明示的に切る（close だけだと onPenDisconnected が来ない）
         link.disconnect()
         lastAddress = address
@@ -897,6 +898,8 @@ class FocusPenSdk(
         // 旧実装は各工程に timeoutMs を丸ごと渡していたため、最悪 2×timeoutMs+15 秒かかった
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         fun remain(): Long = (deadline - SystemClock.uptimeMillis()).coerceAtLeast(1)
+        // onReady の自動 init 再生とここでの runInit が二重に走らないようにする
+        initWasRun = false
         val dev = connectPen(remain()) ?: return false
         PenLog.i(TAG, "startUp: connected ${dev.address}")
         if (!initOk) {
