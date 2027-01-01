@@ -91,14 +91,14 @@ internal class AndroidGattTransport(private val context: Context) : GattTranspor
     @SuppressLint("MissingPermission")   // 呼び出し元の connect()/close() が権限を要求済み
     private fun closeGatt() {
         val g = gatt ?: return
+        // 先に参照を外す。disconnect/close の直後に遅れて届くコールバックを
+        // 古いクライアントのものとして無視するため（gatt === g の判定と揃える）
+        gatt = null
+        command = null
+        events = null
+        battery = null
         try { g.disconnect() } catch (_: Exception) {}
         try { g.close() } catch (_: Exception) {}
-        if (gatt === g) {
-            gatt = null
-            command = null
-            events = null
-            battery = null
-        }
     }
 
     private fun characteristic(uuid: UUID): BluetoothGattCharacteristic? = when (uuid) {
@@ -112,6 +112,9 @@ internal class AndroidGattTransport(private val context: Context) : GattTranspor
 
         @SuppressLint("MissingPermission")   // GATT 接続確立後の close は接続権限の範囲内
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            // 切断・再接続で作り直した後、古い GATT クライアントから遅れて届いた
+            // コールバックで新しい接続の状態を壊さないよう無視する
+            if (g !== gatt) return
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     if (status != BluetoothGatt.GATT_SUCCESS) {
@@ -134,10 +137,12 @@ internal class AndroidGattTransport(private val context: Context) : GattTranspor
         }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+            if (g !== gatt) return
             callback?.onMtuChanged(mtu, status)
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            if (g !== gatt) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 command = null
                 events = null
@@ -155,6 +160,7 @@ internal class AndroidGattTransport(private val context: Context) : GattTranspor
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
+            if (g !== gatt) return
             callback?.onDescriptorWrite(d.uuid, status)
         }
 
@@ -162,6 +168,7 @@ internal class AndroidGattTransport(private val context: Context) : GattTranspor
         // 2 引数版で受け取る（API 33+ はフレームワークが 2 引数版へフォールバックする）
         @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
         override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic) {
+            if (g !== gatt) return
             val v = ch.value ?: return
             if (v.isEmpty()) return
             callback?.onCharacteristicChanged(ch.uuid, v.copyOf())

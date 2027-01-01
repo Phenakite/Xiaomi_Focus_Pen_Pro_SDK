@@ -260,6 +260,18 @@ class PenGattLinkTest {
         assertFalse(link.isReady)
     }
 
+    @Test
+    fun `late disconnect callback after explicit disconnect is ignored`() {
+        ready()
+        link.disconnect()
+        // 明示切断で既に IDLE の後に、古い GATT クライアントから切断コールバックが遅れて届く
+        fake.disconnected(status = 19)
+
+        assertEquals(0, recorder.errors.size)
+        assertTrue(recorder.events.poll(100, TimeUnit.MILLISECONDS) == null)
+        assertEquals(PenGattLink.State.IDLE, link.state)
+    }
+
     // ------------------------------------------------------------
     // 書き込み
     // ------------------------------------------------------------

@@ -475,7 +475,8 @@ class FocusPenSdk(
         val wasActive = link.state != PenGattLink.State.IDLE
         link.disconnect()
         resumeAll(waitConnected, false)
-        if (wasActive) main.post { listener.onPenDisconnected() }
+        // close() 経由では通知しない（close() 後のコールバックを呼び出し側に見せない）
+        if (wasActive && !closed) main.post { listener.onPenDisconnected() }
     }
 
     /**
@@ -834,17 +835,17 @@ class FocusPenSdk(
 
     /** [connectAuto] の suspend 版: ペンを自動発見する（見つからなければ null） */
     suspend fun resolvePen(timeoutMs: Long = 12_000): BluetoothDevice? {
-        // ④まで進んで開始された BLE スキャンを覚えておき、タイムアウト・キャンセル時に止める。
-        // 止めないとスキャン自身のタイムアウト（8秒）までスキャンが続いて電池を消耗する
-        var scan: ScanCallback? = null
+        // ④まで進んで自分が開始した BLE スキャンだけを覚えておき、タイムアウト・キャンセル時に止める。
+        // 止めないとスキャン自身のタイムアウト（8秒）までスキャンが続いて電池を消耗する。
+        // 別の解決（connectAuto など）のスキャンは cancelPenScan 側で所有確認して止めない。
+        val myScan = java.util.concurrent.atomic.AtomicReference<ScanCallback?>(null)
         return awaitT<BluetoothDevice?>(timeoutMs, null, { cont ->
-            resolvePenAddress { dev, _ -> if (cont.isActive) cont.resume(dev) }
-            scan = scanCb   // ①〜③で解決された場合は null（スキャンは開始されていない）
+            resolvePenAddressInternal(
+                onResult = { dev, _ -> if (cont.isActive) cont.resume(dev) },
+                onScanStarted = { cb -> myScan.set(cb) },
+            )
         }, {
-            // 別の解決（connectAuto など）がその後に新しいスキャンを始めていたら
-            // （scanCb が差し替わっていたら）そちらは止めない
-            val mine = scan
-            if (mine != null && scanCb === mine) cancelPenScan()
+            myScan.get()?.let { cb -> cancelPenScan(cb) }
         })
     }
 
@@ -971,16 +972,24 @@ class FocusPenSdk(
     @JvmOverloads
     fun connectAuto(onResult: ((BluetoothDevice?, String) -> Unit)? = null) {
         resolvePenAddress { dev, how ->
-            // resolvePenAddress は最大 8 秒の BLE スキャンを伴うため、close() 後に
-            // 結果が遅れて届くことがある。そのまま connect() すると closed を解除して
-            // 勝手に再接続してしまうので、閉じられた後は接続しない
-            if (dev != null && !closed) connect(dev.address)
+            // resolvePenAddress は最大 8 秒の BLE スキャンを伴うため、close() や disconnect() 後に
+            // 結果が遅れて届くことがある。そのまま connect() すると closed / userDisconnected を
+            // 解除して勝手に再接続してしまうので、閉じた・明示切断した後は接続しない
+            if (dev != null && !closed && !userDisconnected) connect(dev.address)
             onResult?.let { cb -> main.post { cb(dev, how) } }
         }
     }
 
     /** ペンを自動発見する（接続はしない）。結果は main スレッドで返る */
     fun resolvePenAddress(onResult: (BluetoothDevice?, String) -> Unit) {
+        resolvePenAddressInternal(onResult) {}
+    }
+
+    /** [resolvePen] が自分で開始したスキャンを追跡できるようにする内部版 */
+    private fun resolvePenAddressInternal(
+        onResult: (BluetoothDevice?, String) -> Unit,
+        onScanStarted: (ScanCallback) -> Unit,
+    ) {
         val report: (BluetoothDevice?, String) -> Unit = { d, how ->
             PenLog.i(TAG, "pen resolved: ${d?.address ?: "(not found)"} via $how")
             main.post { onResult(d, how) }
@@ -1043,7 +1052,7 @@ class FocusPenSdk(
         }
 
         // ④ BLE スキャン（ペンがアドバタイズ中の場合のみ）
-        startPenScan(adapter, 8000) { d ->
+        startPenScan(adapter, 8000, onScanStarted) { d ->
             if (d == null) report(null, "scan-timeout")
             else { savePenAddress(d.address); report(d, "scan") }
         }
@@ -1074,15 +1083,19 @@ class FocusPenSdk(
         }
 
     // スキャンの開始（resolvePenAddress の呼び出しスレッド）と停止（awaitT の後始末・main）
-    // が別スレッドで行われ得るため @Volatile
-    @Volatile private var scanCb: ScanCallback? = null
-    @Volatile private var scanScanner: android.bluetooth.le.BluetoothLeScanner? = null
+    // が別スレッドで行われ得るためロックで保護する
+    private val scanLock = Any()
+    private var scanCb: ScanCallback? = null
+    private var scanScanner: android.bluetooth.le.BluetoothLeScanner? = null
 
     /** BLE スキャン。timeoutMs 内に見つからなければ null で返す */
     @SuppressLint("MissingPermission")   // 実行時に BLUETOOTH_SCAN / 位置情報を確認してから開始する
-    private fun startPenScan(adapter: android.bluetooth.BluetoothAdapter, timeoutMs: Long, onDone: (BluetoothDevice?) -> Unit) {
-        // 前のスキャンが残ったまま新しいスキャンを始めると stopScan できず電池を食う
-        cancelPenScan()
+    private fun startPenScan(
+        adapter: android.bluetooth.BluetoothAdapter,
+        timeoutMs: Long,
+        onScanStarted: (ScanCallback) -> Unit = {},
+        onDone: (BluetoothDevice?) -> Unit,
+    ) {
         val scanner = try { adapter.bluetoothLeScanner } catch (e: Exception) { null }
         if (scanner == null) { PenLog.w(TAG, "BLE scanner なし"); onDone(null); return }
         val delivered = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1101,13 +1114,22 @@ class FocusPenSdk(
                         || advUuids?.any { it.uuid == PenUuids.FE10_ADVERTISED } == true
                 if (hit) {
                     found = d
-                    cancelPenScan()
+                    cancelPenScan(this)   // 自分のスキャンだけ止める
                     finish(d)
                 }
             }
         }
-        scanCb = cb
-        scanScanner = scanner
+        // 前のスキャンが残ったまま新しいスキャンを始めると stopScan できず電池を食う。
+        // 差し替えと停止をロック内で決め、古いスキャンだけを止める
+        val replaced: Pair<ScanCallback, android.bluetooth.le.BluetoothLeScanner>?
+        synchronized(scanLock) {
+            replaced = scanCb?.let { old -> scanScanner?.let { sc -> old to sc } }
+            scanCb = cb
+            scanScanner = scanner
+        }
+        replaced?.let { (oldCb, oldScanner) ->
+            try { oldScanner.stopScan(oldCb) } catch (_: Exception) {}
+        }
         // スキャン権限を明示チェック（API31+: BLUETOOTH_SCAN / 〜API30: 位置情報）
         val denied = if (Build.VERSION.SDK_INT >= 31) {
             appCtx.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) !=
@@ -1118,30 +1140,43 @@ class FocusPenSdk(
         }
         if (denied) {
             PenLog.w(TAG, "スキャン権限なし — ④BLEスキャンをスキップ（②③で解決される）")
-            cancelPenScan()
+            cancelPenScan(cb)
             finish(null)
             return
         }
         try {
             scanner.startScan(emptyList(), ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), cb)
+            onScanStarted(cb)
             main.postDelayed({
-                if (found == null) { cancelPenScan(); finish(null) }
+                if (found == null) {
+                    // 自分のスキャンがまだ現役なら止める（新しいスキャンに差し替わっていれば触らない）
+                    cancelPenScan(cb)
+                    finish(null)
+                }
             }, timeoutMs)
         } catch (e: SecurityException) {
             PenLog.w(TAG, "スキャン権限なし（BLUETOOTH_SCAN / 位置情報）: ${e.message}")
-            cancelPenScan()
+            cancelPenScan(cb)
             finish(null)
         }
     }
 
-    /** 進行中のスキャンを止める（多重起動・タイムアウト後の遅延通知対策） */
+    /**
+     * 進行中のスキャンを止める（多重起動・タイムアウト後の遅延通知対策）。
+     * [expected] を渡した場合は、そのコールバックがまだ現役のときだけ止める。
+     */
     @SuppressLint("MissingPermission")   // startPenScan が開始したスキャンの停止のみ
-    private fun cancelPenScan() {
-        val cb = scanCb
-        val scanner = scanScanner
-        scanCb = null
-        scanScanner = null
+    private fun cancelPenScan(expected: ScanCallback? = null) {
+        val cb: ScanCallback?
+        val scanner: android.bluetooth.le.BluetoothLeScanner?
+        synchronized(scanLock) {
+            if (expected != null && scanCb !== expected) return
+            cb = scanCb
+            scanner = scanScanner
+            scanCb = null
+            scanScanner = null
+        }
         if (cb == null || scanner == null) return
         try { scanner.stopScan(cb) } catch (_: Exception) {}
     }

@@ -280,6 +280,9 @@ internal class PenGattLink(
     }
 
     override fun onDisconnected(status: Int) {
+        // 明示 disconnect() / abortConnect() で既に IDLE の後に遅れて届いた
+        // コールバックは通知しない（onPenDisconnected の二重通知を防ぐ）
+        if (state == State.IDLE) return
         setState(State.IDLE)
         if (status != 0) delegate.onError(status, "disconnect status=$status")
         delegate.onDisconnected()
